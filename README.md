@@ -1,0 +1,106 @@
+# r-e2e
+
+Universal end-to-end verification for a running web app, packaged as an agent skill.
+
+`r-e2e` is not a test runner for one product. It is a method plus a small set of dependency-free helpers that make an agent produce a defensible release report: an API matrix, destructive probes on database copies, a browser and phone sweep with screenshots, a performance pass, and a written report with fixed and open findings.
+
+The product-specific knowledge lives in one adapter file, `.e2e/PROJECT.md`, so the same skill works on the next repository.
+
+## What it expects
+
+- A running copy of the app and a way to reset and copy its data.
+- A project adapter with start commands, roles, routes, flows, invariants, and a data policy.
+- Node 20 or later for the helpers. `agent-browser` on `PATH` for the browser sweep.
+- Credentials in environment variables. No secret is stored in the repository or the adapter.
+
+## Quick start
+
+1. Copy this folder into your agent's skill directory, for example `.agents/skills/r-e2e`.
+2. Create the project adapter:
+
+   ```bash
+   mkdir -p .e2e
+   cp .agents/skills/r-e2e/templates/PROJECT.md .e2e/PROJECT.md
+   cp .agents/skills/r-e2e/templates/routes.json .e2e/routes.json
+   ```
+
+3. Fill `.e2e/PROJECT.md` and `.e2e/routes.json`. Keep variable names in the adapter, never values.
+4. Put credentials in the environment:
+
+   ```bash
+   export E2E_USER="test-user"
+   export E2E_PASS="test-password"
+   export E2E_BASE_URL="http://127.0.0.1:3000"
+   ```
+
+5. Copy `scripts/example-matrix.mjs` into the project, replace the TODO blocks with the real lifecycle, and run it.
+6. Run the browser sweep:
+
+   ```bash
+   node .agents/skills/r-e2e/scripts/sweep.mjs \
+     --base "$E2E_BASE_URL" \
+     --routes .e2e/routes.json \
+     --out tmp/shots/sweep.json \
+     --shots tmp/shots \
+     --sign-in
+   ```
+
+7. Before publishing a report or a repository, scan the tree:
+
+   ```bash
+   node .agents/skills/r-e2e/scripts/scan-sensitive.mjs .
+   ```
+
+## Layout
+
+```
+SKILL.md                 the method the agent follows
+references/
+  method.md              matrix design, triage, probes, invariants, performance
+  browser.md             agent-browser, sweeps, multi-role flows, touch targets
+  security.md            personal data, redaction, pre-publication checklist
+  report.md              report structure, severity, evidence style
+templates/
+  PROJECT.md             project adapter to fill
+  routes.json            route list for the sweep
+  report.md              report skeleton
+scripts/
+  lib/runner.mjs         HTTP client, assertions, evidence, benchmark
+  example-matrix.mjs     minimal harness to copy
+  sweep.mjs              config-driven browser sweep
+  scan-sensitive.mjs     secret, personal-data, and absolute-path scanner
+```
+
+## The run order that matters
+
+1. Freeze the tree and take a baseline.
+2. Run the matrix against the main dataset and record the ids.
+3. Do the browser pass on the main dataset.
+4. Run the matrix again on a fresh copy. This is the 0 FAIL gate.
+5. Run destructive probes on a second copy.
+6. Measure performance after the screenshots.
+7. Write the report and scan it for personal data and secrets.
+
+Screenshots, the final green run, and destructive probes use three different data states. Mixing them produces a report that is either wrong or unsafe to publish.
+
+## Evidence, not adjectives
+
+A check passes only when a command or a measured DOM value produced it. A fix is done only when the failing case is green on a fresh copy and the full matrix is 0 FAIL. The report states what was not verified, including visual judgement when the model cannot see images.
+
+## Security
+
+- Secrets are read from `E2E_*` environment variables.
+- Use synthetic data for screenshots, or redact names, emails, phones, identity numbers, and tokens with an opaque block.
+- Never commit `.env`, a database copy, a dump, a HAR file, or a screenshot of real people.
+- Run `scan-sensitive.mjs` before the first public commit and before exporting a PDF.
+- If a secret was ever committed, rotate it. Deleting the file does not remove it from history.
+
+## Requirements
+
+- Node 20+ for `scripts/*.mjs`.
+- `agent-browser` for the browser phase.
+- Any database; copy recipes for SQLite, PostgreSQL, and MySQL are in `references/method.md`.
+
+## License
+
+MIT. See `LICENSE`.

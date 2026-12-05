@@ -1,0 +1,140 @@
+# Method: from an empty state to a defended result
+
+This file is the working detail behind `SKILL.md`. Read it before writing the matrix or the probes.
+
+## 1. Inventory before tests
+
+Write down, in the project adapter:
+
+- every entity and its create, read, update, delete operations,
+- the state machine of the main entity, including every refusal and every terminal state,
+- every role and what it may and may not do,
+- the public or signed-out surface,
+- the invariants that must always hold: money, stock, quota, vote counts, ownership, uniqueness,
+- the integrations that can fail: upload, import, export, email, payment, webhook.
+
+A feature that is not in this list will not be tested, and the report will overstate coverage.
+
+## 2. Shape of a matrix run
+
+One run should walk the whole lifecycle in a fixed order, because later checks depend on earlier ids:
+
+1. health and anonymous access,
+2. one failed login and one successful login per role,
+3. each role's forbidden actions,
+4. create, read, update, delete per entity, with validation and conflict cases,
+5. the main state machine, from draft to the final published state,
+6. the public surface and its limits,
+7. invariants and audit,
+8. edge cases: pagination, filters, sorting, upload, export, idempotency, timestamps.
+
+Rules for each check:
+
+- The label states the behaviour, not the endpoint: "operator cannot create an event", not "POST /events".
+- The expected status and the expected body field are both asserted. A 200 with the wrong state is still a failure.
+- A failure prints the status and a truncated body. A pass prints nothing else.
+- Keep ids and tokens in a typed context object so a failure does not cascade silently into ten unrelated checks.
+- Never depend on wall-clock time if a deterministic alternative exists. When a timeout is the subject, make the wait explicit.
+- A check that only proves the server answered is not a check. It must prove a state or an invariant.
+
+## 3. Failure triage
+
+When a check fails, decide in this order:
+
+1. **Wrong expectation.** The API returns a better or different contract than the harness assumed.
+2. **State leak.** An earlier area failed and the current area is running against a missing id, a stale token, or a 422 cascade.
+3. **Product defect.** The harness expectation is right, the state is clean, and the product still does the wrong thing.
+
+Fix the first two before calling the third. Re-run from a fresh baseline for anything that needs a clean state.
+
+## 4. Destructive and boundary probes
+
+Every probe is written as an expected outcome before it runs.
+
+| Probe | What it proves |
+| --- | --- |
+| Two concurrent writes that should be exclusive | uniqueness, guard clauses, or a transaction boundary |
+| Two concurrent directs or assignments | one winner, one conflict, no lost update |
+| Double submit of the same action | idempotency or a conflict, never two effects |
+| Forced delete of a parent with children | foreign-key policy and the force path |
+| A state transition after a freeze, seal, or close | terminal states are honoured everywhere |
+| A rate limit with a changed header | the limit is keyed on something the client cannot choose |
+| A second identity behind the same address | two users do not share one failure counter |
+| A token replayed after rotation or revoke | invalidation is real |
+| Pagination after a write | stable ordering and no duplicate or skipped row |
+
+Run all of them on a copy. A probe that damages the screenshot dataset invalidates the report.
+
+## 5. Copies
+
+For SQLite:
+
+```bash
+# stop the writer, remove the destination, copy, then verify a row count
+bun run scripts/copy-db.ts tmp/verify.db
+```
+
+For PostgreSQL:
+
+```bash
+pg_dump --no-owner --no-privileges "$DATABASE_URL" > tmp/verify.sql
+createdb "$VERIFY_DB"
+psql "$VERIFY_DB" < tmp/verify.sql
+```
+
+For MySQL:
+
+```bash
+mysqldump --single-transaction --no-tablespaces "$DB" > tmp/verify.sql
+mysql "$VERIFY_DB" < tmp/verify.sql
+```
+
+After any copy, query one known row count and compare it with the source. A copy tool that writes into an existing file can fail silently, and the next test then runs against stale data.
+
+## 6. Performance
+
+- Warm up once, then take at least 15 sequential samples per endpoint. Concurrent loops measure queueing, not the endpoint.
+- Record median, p95, and max. Keep the raw samples in the evidence file.
+- Compare the same endpoint on the small scenario and the largest realistic dataset. Growth is the finding, not the absolute number.
+- Look for one query per row, a whole-table read into application memory, a correlated subquery over a growing table, or a payload that ships fields the screen does not use.
+- Report a projection at 10x the current data. State the assumption.
+- Record bundle sizes from the build output and note any lazy chunk that is unusually large.
+
+Default budgets are in `SKILL.md`. The project adapter may tighten them. If a budget is exceeded, report it even when the feature works.
+
+## 7. Evidence file
+
+A minimal shape that a later tool can read:
+
+```json
+{
+  "generatedAt": "2026-01-01T00:00:00.000Z",
+  "base": "http://127.0.0.1:3000",
+  "totals": { "checks": 120, "passed": 120, "failed": 0 },
+  "areas": [{ "area": "auth", "pass": 12, "total": 12 }],
+  "checks": [{ "area": "auth", "label": "wrong password is rejected", "pass": true }],
+  "performance": {
+    "list 200 rows": { "medianMs": 12.4, "p95Ms": 18.1, "maxMs": 25.0, "samples": 15 }
+  }
+}
+```
+
+Store request bodies only when they contain no secret. Store response bodies truncated and redacted.
+
+## 8. Defect categories worth looking for
+
+These recur across stacks and are easy to miss when the happy path is green:
+
+- authorization checked in the router but not on the nested action,
+- a role boundary tested on one endpoint but not on export or bulk actions,
+- a state flag that blocks the button but not the API,
+- a filter that changes the count but not the pagination,
+- a copy of a record that keeps a unique field,
+- a timestamp stored in local time and read as UTC,
+- a retry that creates a second row,
+- a soft delete that still appears in the public list,
+- a secret returned in a debug field or an error message,
+- a rate limit keyed on a client-controlled header,
+- a public endpoint that leaks a name, a count, or an identity.
+
+If the invariant is money, votes, or stock, assert that the sum of the parts equals the whole after every mutation.

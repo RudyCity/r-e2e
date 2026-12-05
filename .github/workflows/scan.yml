@@ -1,0 +1,16 @@
+name: scan
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Scan for secrets, personal data, and absolute paths
+        run: node scripts/scan-sensitive.mjs .

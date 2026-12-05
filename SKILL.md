@@ -1,0 +1,186 @@
+---
+name: r-e2e
+description: "Universal end-to-end verification for a running web app. Use whenever the user asks to test every feature end to end, run a full release check, verify a whole user journey from empty state to a published result, hunt bugs and bottlenecks, produce a screenshot report, or prove a build is ready for handover. Works for any stack because it reads a project adapter for the start commands, roles, routes, critical flows, and data policy, then runs an API matrix, destructive probes on database copies, a browser and mobile sweep, a performance pass, and a written report."
+whenToUse: "Use for end-to-end testing, release verification, full-feature acceptance, regression across a user journey, bug and bottleneck hunting, screenshot evidence, or a pre-handover quality gate on any web application."
+version: 1.0.0
+---
+
+# r-e2e: universal end-to-end verification
+
+The job is not "run a few requests". The job is a defensible answer to one question: **can a real user get from an empty state to the final, published outcome of this product without a dead end, a leak, or a wrong number?** Everything below serves that question.
+
+A pass is only a pass when a command or a measurement produced it. The report must be reproducible by the next person without asking you what you did.
+
+## What to produce
+
+1. A machine record of every assertion, normally `tmp/e2e/hasil.json`.
+2. A written report plus a screenshot gallery, named with the local date of the run.
+3. A short defect list: fixed and verified, or open with a recommendation. Never hide an open defect in prose.
+4. A performance section with real medians and p95, not adjectives.
+
+## Read the project adapter first
+
+This skill is deliberately stack-agnostic. Before any command, read `.e2e/PROJECT.md` in the repository. It supplies:
+
+- how to start the app and where it listens,
+- how to reset and copy the database,
+- which roles exist and the **names** of the environment variables holding their credentials,
+- the routes and critical user flows,
+- the data that must never appear in a screenshot or report,
+- the performance budgets and the report language.
+
+If the file is missing, create it from `templates/PROJECT.md` and fill it from the repository README, compose file, or a short interview with the user. Do not guess credentials, and do not write a real secret into the adapter. It holds variable names, never values.
+
+The adapter is project-local. The reusable skill stays generic, so the same method works on the next repository.
+
+## Run order
+
+The screenshots, the final green run, and the destructive probes need three different data states. Keep this order unless the project adapter explains why it cannot.
+
+1. **Freeze and baseline.** No source file may still be changing. Start from a known dataset, run the project's typecheck/build, start the app, confirm health, and run the existing smoke test.
+2. **Matrix on the main dataset.** The full API and flow matrix creates the scenario that the screenshots will show. Record the entity ids the later browser steps need.
+3. **Browser pass on the main dataset.** Desktop, mobile, every role, and the public or signed-out surface. If the browser flow writes data, retake the screenshots whose numbers changed.
+4. **Final green run on a copy.** Copy the dataset, start a second instance, and run the same matrix against it. This is the 0 FAIL gate for the final code. It must not touch the screenshot dataset.
+5. **Destructive probes on a second copy.** Races, forced deletes, rate limits, and lockouts run here, never on the dataset the gallery shows.
+6. **Performance pass.** Run it after the screenshots you intend to keep, because probes may write rows.
+7. **Report.** Fill `templates/report.md`, build the PDF, and check every image exists.
+
+If the main dataset is reset after the screenshots, the gallery no longer describes the shipped state. That is a report defect, not a convenience.
+
+## Rules that keep the result trustworthy
+
+- **Evidence over claims.** Never write "works" or "PASS" without the command output or the measured DOM value behind it.
+- **Screenshots come from the dataset you keep.** Only copies may be damaged. Record the copy path and port in the report.
+- **Secrets live in the environment.** Read credentials from `E2E_*` variables named in the adapter. Never commit `.env`, tokens, cookies, or real passwords. Redact them from logs before pasting into a report.
+- **Protect people in the data.** Names, account numbers, emails, phone numbers, addresses, and identity numbers are personal data. Use seeded or synthetic data for screenshots, or redact before publishing. Read `references/security.md` before the first screenshot.
+- **Do not test while the tree is moving.** If another process is editing source, wait until the typecheck exits 0 and file mtimes stop changing. A test against a half-saved file is worthless.
+- **Keep domain invariants.** Money, stock, vote counts, quotas, and permissions need an explicit invariant, then a check that the sum of the parts equals the whole. A page that renders is not a correct ledger.
+- **Never lock real accounts.** Rate-limit and lockout probes use throwaway users and a disposable dataset.
+- **A fix is done when** the failing case is green on a fresh copy, the full matrix is 0 FAIL, and the project defect ledger is updated. A security control needs a behavioural check, not code inspection alone.
+- **Say what you did not verify.** If the model cannot view images, report the DOM measurements and say visual judgement is left to a human.
+
+## What counts as PASS
+
+The project adapter may tighten these defaults. It must not silently loosen them.
+
+**API matrix.** Every assertion prints PASS, the evidence file reports 0 failed, and the area counts match the coverage file. A total lower than the baseline means a block was skipped.
+
+**Browser sweep.** Every route reports all of:
+
+- the expected `h1` or page marker is present,
+- the address equals the intended path (no silent redirect to login),
+- horizontal overflow is zero,
+- the console and page error buffers are empty,
+- every image has an `alt` attribute.
+
+Touch targets are a separate verdict. A fine pointer will report small controls that a coarse pointer may enlarge. Only call it a defect after emulating touch, or when the control has no coarse-pointer rule.
+
+**Performance.** Default budgets, override in the adapter:
+
+- no read endpoint above 100 ms p95 on the normal dataset,
+- any endpoint whose cost grows linearly with the whole table is a growth flag,
+- any projection above 250 ms at 10x the current data is a bottleneck to report,
+- a first-load bundle above 500 kB is reported, not ignored.
+
+**Fix scope.** Fix proven high and medium defects. A low or design-level defect may stay open with a recommendation when it is out of scope, but never leave a proven high open and never quietly downgrade one.
+
+## Phases
+
+### Phase 0: freeze and baseline
+
+1. Check files modified in the last 30 minutes. If source is moving, wait.
+2. Run the adapter's typecheck and build. A failing build is the first finding, not a reason to skip the browser pass.
+3. Start the app. Confirm the health endpoint and the web entry both answer.
+4. Reset to the baseline dataset only when no screenshot session is in progress.
+5. Run the project's existing smoke test once.
+
+### Phase 1: the API matrix
+
+Write or extend a harness that walks the entire domain lifecycle in one run, in this order:
+
+1. anonymous access and auth failure,
+2. one login per role, with the permissions each role should and should not hold,
+3. create, read, update, delete for every entity, including validation and conflict cases,
+4. the state machine of the main entity, from draft to published, including every refusal,
+5. the public or signed-out surface,
+6. data invariants and role boundaries,
+7. edge cases: pagination, filters, sorting, uploads, exports, idempotency, timestamps, and audit entries.
+
+Read `references/method.md` for the check-writing rules and the failure-triage order. Most first-run failures are a wrong expectation or a state leak, not a product defect. Fix the harness first, re-run, then judge the product.
+
+### Phase 2: final green run on a copy
+
+Copy the dataset, start a second instance on a different port, and run the matrix with the adapter's base URL override. It must be 0 FAIL. Do not take screenshots from this run.
+
+### Phase 3: destructive and boundary probes
+
+Read `references/method.md` for the probe list. Typical:
+
+- two concurrent writes that should not both succeed,
+- a forced delete that must respect foreign keys,
+- a rate limit with rotating headers and a second identity,
+- a permission check from every role,
+- a state transition after the entity is frozen or closed.
+
+Run every probe on the disposable copy. Each probe needs an expected result before it runs.
+
+### Phase 4: browser and screenshot pass
+
+Read `references/browser.md`. It covers the desktop and mobile sweep, multi-role sessions, a multi-step kiosk or wizard flow, public pages, touch-target measurement, and screenshot discipline.
+
+`templates/routes.json` and `scripts/sweep.mjs` are the starting point. The sweep is config-driven, so the same script works on the next project after the routes file changes.
+
+### Phase 5: performance
+
+Use the adapter's benchmark list. Record median, p95, and max. Look for growth, not just today's number:
+
+- loops that read the whole table into application memory,
+- one query per row,
+- correlated subqueries that grow with the number of entities,
+- payloads that ship more fields than the screen needs,
+- bundles that load a heavy library on every route.
+
+### Phase 6: fixes
+
+Fix only what the run proves, and change the layer that owns the behaviour. Read the file before editing.
+
+After a fix, rerun the failing scenario and the full matrix on a fresh copy. A changed permission check can silently break another role, and only the matrix catches that.
+
+### Phase 7: report
+
+Use `templates/report.md`. It is authoritative and has nine sections:
+
+1. summary,
+2. method,
+3. scenario,
+4. results per area,
+5. findings,
+6. performance,
+7. screenshots,
+8. final verification,
+9. priority recommendations.
+
+Update the project defect ledger before writing the report, so fixed and open items agree with the evidence. Run the image-existence check and the sensitive-data scan before exporting the PDF and before publishing anything.
+
+## References
+
+- `references/method.md`: matrix design, failure triage, probes, invariants, performance.
+- `references/browser.md`: `agent-browser`, sweeps, multi-role flows, touch targets, screenshots.
+- `references/security.md`: personal data, redaction, secret scanning, public repository checklist.
+- `references/report.md`: report structure, severity, evidence style.
+- `templates/PROJECT.md`: the adapter to fill for each project.
+- `templates/routes.json`: route list for the browser sweep.
+- `templates/report.md`: report skeleton.
+- `scripts/example-matrix.mjs`: a minimal matrix harness to copy.
+- `scripts/lib/runner.mjs`: HTTP client, assertions, evidence, benchmark helpers.
+- `scripts/sweep.mjs`: config-driven browser sweep.
+- `scripts/scan-sensitive.mjs`: local scanner for secrets, personal data, and absolute paths.
+
+## Traps worth knowing
+
+- A signed-in single-page app can render the login screen for a moment while it restores the session. Wait for the address to settle before measuring or screenshotting.
+- Browser automation refs go stale after navigation. Use a role or text locator, or re-snapshot.
+- Windows argument passing can strip embedded quotes from JavaScript. Use a base64 argument for browser evaluation.
+- Build warnings on stderr can make a shell report failure even when the build succeeded. Capture the real exit code.
+- A test copy made with a database tool can silently fail if the destination exists. Delete the destination first and check the row count after the copy.
+- A screenshot taken before the data settles is evidence of the wrong state, not a faster result.
