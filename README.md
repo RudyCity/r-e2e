@@ -33,8 +33,8 @@ The product-specific knowledge lives in one adapter file, `.e2e/PROJECT.md`, so 
    export E2E_BASE_URL="http://127.0.0.1:3000"
    ```
 
-5. Copy `scripts/example-matrix.mjs` into the project, replace the TODO blocks with the real lifecycle, and run it.
-6. Run the browser sweep:
+5. Copy the skill's `scripts/` folder into the project, or run the example from the skill checkout. Then replace the TODO blocks in `example-matrix.mjs` with the real lifecycle and run it.
+6. Run the browser sweep. It starts signed out unless `--keep-session` is passed; use `--sign-in` for the authenticated set:
 
    ```bash
    node .agents/skills/r-e2e/scripts/sweep.mjs \

@@ -1,6 +1,6 @@
-// Copy this file into the project, rename it, and replace the TODO blocks with
-// the real lifecycle. It is deliberately small: the value is the shape, not the
-// two example checks.
+// Copy this file and the sibling lib/ folder into the project, or run it from
+// the skill checkout. Replace the TODO blocks with the real lifecycle. It is
+// deliberately small: the value is the shape, not the two example checks.
 //
 //   E2E_BASE_URL=http://127.0.0.1:3000 \
 //   E2E_USER=... E2E_PASS=... \

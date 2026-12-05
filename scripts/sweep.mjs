@@ -18,6 +18,7 @@ function parseArgs(argv) {
     out: "tmp/shots/sweep.json",
     shots: "tmp/shots",
     signIn: false,
+    keepSession: false,
     viewport: "1440x900",
     bin: "agent-browser",
     vars: {},
@@ -34,13 +35,14 @@ function parseArgs(argv) {
     else if (arg === "--bin") args.bin = next();
     else if (arg === "--timeout") args.timeout = Number(next());
     else if (arg === "--sign-in") args.signIn = true;
+    else if (arg === "--keep-session") args.keepSession = true;
     else if (arg === "--var") {
       const pair = next() ?? "";
       const at = pair.indexOf("=");
       if (at > 0) args.vars[pair.slice(0, at)] = pair.slice(at + 1);
     } else if (arg === "--help" || arg === "-h") {
       console.log(
-        "usage: node scripts/sweep.mjs --base URL [--routes file] [--out file] [--shots dir] [--sign-in] [--viewport 1440x900] [--var name=value] [--bin agent-browser] [--timeout ms]",
+        "usage: node scripts/sweep.mjs --base URL [--routes file] [--out file] [--shots dir] [--sign-in] [--keep-session] [--viewport 1440x900] [--var name=value] [--bin agent-browser] [--timeout ms]",
       );
       process.exit(0);
     }
@@ -109,8 +111,9 @@ function substitute(value, vars) {
 
 function urlOf(timeout) {
   const out = run(["get", "url"], timeout).out;
-  const line = out.split(/\r?\n/).filter(Boolean).at(-1) ?? "";
-  return line.replace(/^[^h]*/, "").trim();
+  const match = out.match(/https?:\/\/[^\s]+/);
+  if (match) return match[0];
+  return (out.split(/\r?\n/).filter(Boolean).at(-1) ?? "").trim();
 }
 
 function sleep(ms) {
@@ -141,6 +144,9 @@ mkdirSync(dirname(args.out), { recursive: true });
 
 const [width, height] = args.viewport.split("x").map(Number);
 prime(args.timeout);
+// A sweep must start from a known session. Without this, a previous signed-in
+// run makes /login redirect to the dashboard and the public pass lies.
+if (!args.keepSession) must(["cookies", "clear"], args.timeout);
 must(["set", "viewport", String(width), String(height)], args.timeout);
 
 if (args.signIn) {
@@ -168,18 +174,11 @@ if (args.signIn) {
   console.log(`signed in, now at ${landed}`);
 }
 
-const expression = `JSON.stringify({
-  path: location.pathname,
-  h1: (document.querySelector("h1") || {}).innerText || null,
-  overflow: document.documentElement.scrollWidth - window.innerWidth,
-  imgNoAlt: Array.from(document.querySelectorAll("img")).filter(function (image) { return !image.hasAttribute("alt") }).length
-})`;
-const encoded = Buffer.from(expression, "utf8").toString("base64");
-
 const results = [];
 for (const route of config.routes ?? []) {
   const path = substitute(route.path, vars);
   const target = `${base}${path}`;
+  const marker = route.marker ?? "h1";
   must(["open", target], args.timeout);
 
   let current = "";
@@ -192,6 +191,14 @@ for (const route of config.routes ?? []) {
   run(["wait", "--load", "networkidle"], args.timeout);
   await sleep(250);
 
+  const expression = `JSON.stringify({
+    path: location.pathname,
+    h1: (document.querySelector("h1") || {}).innerText || null,
+    marker: Boolean(document.querySelector(${JSON.stringify(marker)})),
+    overflow: document.documentElement.scrollWidth - window.innerWidth,
+    imgNoAlt: Array.from(document.querySelectorAll("img")).filter(function (image) { return !image.hasAttribute("alt") }).length
+  })`;
+  const encoded = Buffer.from(expression, "utf8").toString("base64");
   const raw = must(["eval", "-b", encoded], args.timeout);
   let measure = null;
   try {
@@ -210,7 +217,7 @@ for (const route of config.routes ?? []) {
   const passed =
     Boolean(measure) &&
     !redirected &&
-    Boolean(measure.h1) &&
+    measure.marker === true &&
     measure.overflow <= 0 &&
     measure.imgNoAlt === 0 &&
     errors.out.length === 0;
@@ -218,6 +225,7 @@ for (const route of config.routes ?? []) {
   results.push({
     name: route.name,
     path,
+    marker,
     finalUrl: current,
     redirected,
     ...measure,
@@ -226,7 +234,7 @@ for (const route of config.routes ?? []) {
     screenshot,
   });
   console.log(
-    `${passed ? "PASS" : "FAIL"}  ${route.name}  redirected=${redirected} overflow=${measure?.overflow ?? "?"} imgNoAlt=${measure?.imgNoAlt ?? "?"} errors=${errors.out.length}`,
+    `${passed ? "PASS" : "FAIL"}  ${route.name}  redirected=${redirected} marker=${measure?.marker ?? "?"} overflow=${measure?.overflow ?? "?"} imgNoAlt=${measure?.imgNoAlt ?? "?"} errors=${errors.out.length}`,
   );
 }
 

@@ -76,7 +76,7 @@ agent-browser errors --clear
 
 ## The route sweep
 
-`scripts/sweep.mjs` reads `templates/routes.json`, signs in with `E2E_USER` and `E2E_PASS` when asked, and writes one line per route plus screenshots.
+`scripts/sweep.mjs` reads `templates/routes.json`, signs in with `E2E_USER` and `E2E_PASS` when asked, and writes one line per route plus screenshots. It clears the browser session at the start unless `--keep-session` is passed, so a public sweep cannot inherit an admin session.
 
 ```bash
 node scripts/sweep.mjs \
@@ -93,7 +93,7 @@ Run it at 1440x900, then at 390x844. Keep the two result files separate. Run the
 
 - `baseUrl`: default base,
 - `login`: selectors and path for the sign-in form,
-- `routes`: `{ name, path, auth, marker }`,
+- `routes`: `{ name, path, auth, marker }`, where `marker` is a CSS selector that must exist (default `h1`),
 - `variables`: values substituted into `{placeholders}` in a path.
 
 A route that redirects to the login page is a failure. The sweep reports `redirected: true`; do not accept it as a pass.
