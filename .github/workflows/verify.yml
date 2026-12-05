@@ -1,16 +1,23 @@
-name: scan
+name: verify
 
 on:
   push:
   pull_request:
 
 jobs:
-  scan:
+  verify:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
+      - name: Syntax check every script
+        run: |
+          for file in scripts/*.mjs scripts/lib/*.mjs; do
+            node --check "$file"
+          done
+      - name: Self-test the helpers and the report builder
+        run: node scripts/selftest.mjs
       - name: Scan for secrets, personal data, and absolute paths
         run: node scripts/scan-sensitive.mjs .

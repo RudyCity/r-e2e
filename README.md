@@ -42,12 +42,35 @@ The product-specific knowledge lives in one adapter file, `.e2e/PROJECT.md`, so 
      --routes .e2e/routes.json \
      --out tmp/shots/sweep.json \
      --shots tmp/shots \
-     --sign-in
+     --sign-in \
+     --baseline tmp/shots/sweep-previous.json
    ```
 
-7. Before publishing a report or a repository, scan the tree:
+7. Compare two runs and fail on a regression:
 
    ```bash
+   node .agents/skills/r-e2e/scripts/compare-runs.mjs \
+     --before tmp/e2e/before.json \
+     --after tmp/e2e/after.json \
+     --tolerance 25
+   ```
+
+8. Build the report from the evidence:
+
+   ```bash
+   node .agents/skills/r-e2e/scripts/build-report.mjs \
+     --evidence tmp/e2e/hasil.json \
+     --sweep tmp/shots/sweep.json \
+     --scenario .e2e/report.json \
+     --screenshots docs/screenshots/run-01 \
+     --out-md docs/e2e-report-01.md \
+     --out-html docs/e2e-report-01.html
+   ```
+
+9. Before publishing a report or a repository, scan the tree and run the helper self-test:
+
+   ```bash
+   node .agents/skills/r-e2e/scripts/selftest.mjs
    node .agents/skills/r-e2e/scripts/scan-sensitive.mjs .
    ```
 
@@ -57,6 +80,7 @@ The product-specific knowledge lives in one adapter file, `.e2e/PROJECT.md`, so 
 SKILL.md                 the method the agent follows
 references/
   method.md              matrix design, triage, probes, invariants, performance
+  domains.md             extra probes for auth, money, jobs, files, real-time, and more
   browser.md             agent-browser, sweeps, multi-role flows, touch targets
   security.md            personal data, redaction, pre-publication checklist
   report.md              report structure, severity, evidence style
@@ -65,10 +89,13 @@ templates/
   routes.json            route list for the sweep
   report.md              report skeleton
 scripts/
-  lib/runner.mjs         HTTP client, assertions, evidence, benchmark
+  lib/runner.mjs         HTTP client, assertions, polling, retry, GraphQL, benchmark
   example-matrix.mjs     minimal harness to copy
-  sweep.mjs              config-driven browser sweep
+  sweep.mjs              config-driven browser sweep with accessibility and baseline gates
+  compare-runs.mjs       fail on a check, route, or performance regression
+  build-report.mjs       Markdown and print-ready HTML from evidence
   scan-sensitive.mjs     secret, personal-data, and absolute-path scanner
+  selftest.mjs           dependency-free test of the helpers
 ```
 
 ## The run order that matters

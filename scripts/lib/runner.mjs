@@ -104,6 +104,48 @@ export function createClient(options) {
   return new Client(options);
 }
 
+/** Poll an async predicate until it returns a truthy value. */
+export async function until(predicate, { timeout = 10000, interval = 250, label = "condition" } = {}) {
+  const started = Date.now();
+  let last;
+  while (Date.now() - started < timeout) {
+    last = await predicate();
+    if (last) return last;
+    await new Promise((resolve) => setTimeout(resolve, interval));
+  }
+  throw new Error(`timed out after ${timeout} ms waiting for ${label}`);
+}
+
+/** Retry a transient operation. Use it for reads, never for a write that is not idempotent. */
+export async function retry(operation, { attempts = 3, delay = 300, label = "request" } = {}) {
+  let lastError;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return await operation();
+    } catch (error) {
+      lastError = error;
+      if (attempt < attempts) await new Promise((resolve) => setTimeout(resolve, delay * attempt));
+    }
+  }
+  throw new Error(`${label} failed after ${attempts} attempts: ${lastError?.message ?? lastError}`, { cause: lastError });
+}
+
+/** Read a nested value with a dotted path, without throwing on a missing branch. */
+export function at(value, path, fallback = undefined) {
+  const parts = Array.isArray(path) ? path : String(path).split(".");
+  let cursor = value;
+  for (const part of parts) {
+    if (cursor === null || cursor === undefined) return fallback;
+    cursor = Array.isArray(cursor) && /^\d+$/.test(part) ? cursor[Number(part)] : cursor[part];
+  }
+  return cursor === null || cursor === undefined ? fallback : cursor;
+}
+
+/** POST a GraphQL document and return the raw response for the caller to assert. */
+export async function graphql(client, path, query, variables = undefined, options = {}) {
+  return client.call("POST", path, { ...options, body: { query, variables } });
+}
+
 function area(name) {
   console.log(`\n== ${name} ==`);
 }
@@ -148,23 +190,38 @@ export function createSuite({ name = "e2e", outFile = "tmp/e2e/hasil.json" } = {
       record(label, ok, ok ? undefined : { status: result?.status, body: result?.body });
       return ok;
     },
+    statusOneOf(label, result, expected) {
+      const ok = expected.includes(result?.status);
+      record(label, ok, ok ? undefined : { status: result?.status, body: result?.body, expected });
+      return ok;
+    },
+    skip(label, reason) {
+      checks.push({ area: current, label, pass: null, skipped: true, reason });
+      console.log(`SKIP  ${label}${reason ? ` -> ${reason}` : ""}`);
+    },
+    observe(label, value) {
+      const observed = truncate(value, 300);
+      checks.push({ area: current, label, observed });
+      console.log(`OBS   ${label}${observed ? ` -> ${observed}` : ""}`);
+    },
     write(file = outFile) {
       const generatedAt = new Date().toISOString();
+      const scored = checks.filter((entry) => typeof entry.pass === "boolean");
       const payload = {
         name,
         generatedAt,
-        totals: { checks: checks.length, passed, failed },
+        totals: { checks: scored.length, passed, failed },
         areas: [...areas.values()],
         checks,
       };
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(file, JSON.stringify(payload, null, 2));
-      console.log(`\n${passed}/${checks.length} passed, ${failed} failed`);
+      console.log(`\n${passed}/${scored.length} passed, ${failed} failed`);
       console.log(`evidence: ${file}`);
-      return { passed, failed, total: checks.length };
+      return { passed, failed, total: scored.length };
     },
     summary() {
-      return { passed, failed, total: checks.length };
+      return { passed, failed, total: checks.filter((entry) => typeof entry.pass === "boolean").length };
     },
     checks,
   };

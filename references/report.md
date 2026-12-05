@@ -57,6 +57,10 @@ Every image must exist and be reachable from the report file. Before exporting:
 4. count images in the generated HTML,
 5. redact personal data before the file is published.
 
+## Building it
+
+`scripts/build-report.mjs` turns the evidence files plus an optional scenario file into the Markdown and the print-ready HTML. The scenario supplies the product, method, scenario table, findings, verification table, and recommendations. Do not retype the measured tables; generate them, then edit the prose around them.
+
 ## Final check
 
 Before delivery, answer:

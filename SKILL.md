@@ -2,7 +2,7 @@
 name: r-e2e
 description: "Universal end-to-end verification for a running web app. Use whenever the user asks to test every feature end to end, run a full release check, verify a whole user journey from empty state to a published result, hunt bugs and bottlenecks, produce a screenshot report, or prove a build is ready for handover. Works for any stack because it reads a project adapter for the start commands, roles, routes, critical flows, and data policy, then runs an API matrix, destructive probes on database copies, a browser and mobile sweep, a performance pass, and a written report."
 whenToUse: "Use for end-to-end testing, release verification, full-feature acceptance, regression across a user journey, bug and bottleneck hunting, screenshot evidence, or a pre-handover quality gate on any web application."
-version: 1.0.0
+version: 1.2.0
 ---
 
 # r-e2e: universal end-to-end verification
@@ -17,6 +17,7 @@ A pass is only a pass when a command or a measurement produced it. The report mu
 2. A written report plus a screenshot gallery, named with the local date of the run.
 3. A short defect list: fixed and verified, or open with a recommendation. Never hide an open defect in prose.
 4. A performance section with real medians and p95, not adjectives.
+5. A regression verdict when a previous run exists, from `scripts/compare-runs.mjs`.
 
 ## Read the project adapter first
 
@@ -67,13 +68,17 @@ The project adapter may tighten these defaults. It must not silently loosen them
 
 **Browser sweep.** Every route reports all of:
 
-- the expected `h1` or page marker is present,
+- the configured page marker is present,
 - the address equals the intended path (no silent redirect to login),
 - horizontal overflow is zero,
 - the console and page error buffers are empty,
-- every image has an `alt` attribute.
+- every image has an `alt` attribute,
+- `<html lang>` is not empty,
+- every control has an accessible name.
 
-Touch targets are a separate verdict. A fine pointer will report small controls that a coarse pointer may enlarge. Only call it a defect after emulating touch, or when the control has no coarse-pointer rule.
+Duplicate ids and small touch targets are recorded as diagnostics. Touch targets are a separate verdict: a fine pointer will report small controls that a coarse pointer may enlarge, so only call it a defect after emulating touch or when the control has no coarse-pointer rule.
+
+A sweep with `--baseline` also fails on a route that used to pass, a new console error, a new overflow, or a new unnamed control.
 
 **Performance.** Default budgets, override in the adapter:
 
@@ -83,6 +88,8 @@ Touch targets are a separate verdict. A fine pointer will report small controls 
 - a first-load bundle above 500 kB is reported, not ignored.
 
 **Fix scope.** Fix proven high and medium defects. A low or design-level defect may stay open with a recommendation when it is out of scope, but never leave a proven high open and never quietly downgrade one.
+
+**A regression gate.** When a previous run exists, `scripts/compare-runs.mjs` must report 0 regressions and no removed checks. A failed route that used to pass blocks the release even if the rest of the matrix is green.
 
 ## Phases
 
@@ -122,13 +129,15 @@ Read `references/method.md` for the probe list. Typical:
 - a permission check from every role,
 - a state transition after the entity is frozen or closed.
 
-Run every probe on the disposable copy. Each probe needs an expected result before it runs.
+Run every probe on the disposable copy. Each probe needs an expected result before it runs. `references/domains.md` adds the domain-specific probes for money, inventory, jobs, files, real-time, multi-tenant, search, privacy, GraphQL, and email.
 
 ### Phase 4: browser and screenshot pass
 
 Read `references/browser.md`. It covers the desktop and mobile sweep, multi-role sessions, a multi-step kiosk or wizard flow, public pages, touch-target measurement, and screenshot discipline.
 
-`templates/routes.json` and `scripts/sweep.mjs` are the starting point. The sweep is config-driven, so the same script works on the next project after the routes file changes.
+`templates/routes.json` and `scripts/sweep.mjs` are the starting point. The sweep is config-driven, so the same script works on the next project after the routes file changes. It fails on a missing page marker, a redirect to login, horizontal overflow, a console error, a missing `lang`, an unnamed control, or an image without an `alt` attribute. It records small touch targets and duplicate ids as diagnostics.
+
+Run it once as an admin and once signed out. Compare a new sweep with the previous one with `--baseline`, and compare a new matrix with `scripts/compare-runs.mjs`. A route that used to pass and now fails is a regression, even if the page still renders.
 
 ### Phase 5: performance
 
@@ -162,9 +171,37 @@ Use `templates/report.md`. It is authoritative and has nine sections:
 
 Update the project defect ledger before writing the report, so fixed and open items agree with the evidence. Run the image-existence check and the sensitive-data scan before exporting the PDF and before publishing anything.
 
+Generate the report from the evidence instead of retyping it:
+
+```bash
+node scripts/build-report.mjs \
+  --evidence tmp/e2e/hasil.json \
+  --sweep tmp/shots/sweep.json \
+  --scenario .e2e/report.json \
+  --screenshots docs/screenshots/<run> \
+  --out-md docs/e2e-report-<date>.md \
+  --out-html docs/e2e-report-<date>.html
+
+agent-browser --allow-file-access open "file:///<abs>/docs/e2e-report-<date>.html"
+agent-browser pdf docs/e2e-report-<date>.pdf
+```
+
+The scenario file is optional. It supplies the product name, method, scenario table, findings, verification table, and recommendations; the measured tables and gallery come from the evidence files.
+
+## Self-test
+
+Before trusting a change to the helpers, run:
+
+```bash
+node scripts/selftest.mjs
+```
+
+It starts a local fixture server, exercises the runner, the comparison, the report builder, and the scanner, and exits 1 on a failure. CI runs it before the secret scan.
+
 ## References
 
 - `references/method.md`: matrix design, failure triage, probes, invariants, performance.
+- `references/domains.md`: extra probes for auth, money, inventory, jobs, files, real-time, multi-tenant, search, accessibility, privacy, GraphQL, and email.
 - `references/browser.md`: `agent-browser`, sweeps, multi-role flows, touch targets, screenshots.
 - `references/security.md`: personal data, redaction, secret scanning, public repository checklist.
 - `references/report.md`: report structure, severity, evidence style.
@@ -172,9 +209,12 @@ Update the project defect ledger before writing the report, so fixed and open it
 - `templates/routes.json`: route list for the browser sweep.
 - `templates/report.md`: report skeleton.
 - `scripts/example-matrix.mjs`: a minimal matrix harness to copy.
-- `scripts/lib/runner.mjs`: HTTP client, assertions, evidence, benchmark helpers.
-- `scripts/sweep.mjs`: config-driven browser sweep.
+- `scripts/lib/runner.mjs`: HTTP client, assertions, polling, retry, GraphQL, evidence, benchmark.
+- `scripts/sweep.mjs`: config-driven browser sweep with accessibility checks and a baseline gate.
+- `scripts/compare-runs.mjs`: fail on a check, route, or performance regression between two runs.
+- `scripts/build-report.mjs`: build the Markdown and print-ready HTML from evidence.
 - `scripts/scan-sensitive.mjs`: local scanner for secrets, personal data, and absolute paths.
+- `scripts/selftest.mjs`: dependency-free test of the helpers, comparison, report builder, and scanner.
 
 ## Traps worth knowing
 

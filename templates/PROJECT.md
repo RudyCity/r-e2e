@@ -88,6 +88,7 @@ The numbers that must always add up or the permissions that must always hold.
 - Screenshot directory: `tmp/shots`
 - Final gallery: `docs/screenshots/<run>/`
 - Report: `docs/e2e-report-<date>.md`
+- Report scenario: `.e2e/report.json`
 - Defect ledger: `.e2e/known-issues.md`
 - Coverage map: `.e2e/coverage.md`
 

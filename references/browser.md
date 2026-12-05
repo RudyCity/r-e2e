@@ -66,7 +66,12 @@ Measure after the page settles:
 - the page marker (`h1`, `[data-page]`, or a stable heading) is present and correct,
 - `scrollWidth - innerWidth <= 0`,
 - `errors` is empty,
-- every image has a non-empty `alt`.
+- every image has an `alt` attribute,
+- `<html lang>` is not empty,
+- every button, link, input, select, and textarea has an accessible name,
+- `h1` count and duplicate ids are reported as diagnostics.
+
+`alt=""` is valid for a decorative image; the sweep checks that the attribute exists. A control with `aria-label`, `title`, text, or an associated label passes. A bare icon button without one fails.
 
 Clear the error buffer before each route:
 
@@ -88,6 +93,8 @@ node scripts/sweep.mjs \
 ```
 
 Run it at 1440x900, then at 390x844. Keep the two result files separate. Run the public routes once without `--sign-in`, because a signed-out visitor is a real requirement.
+
+Pass the previous sweep with `--baseline` to fail on a route that used to pass, a new console error, a new overflow, or a new unnamed control. For the API matrix, `scripts/compare-runs.mjs` does the same for checks and timings.
 
 `routes.json` supports:
 
