@@ -2,7 +2,7 @@
 name: r-e2e
 description: "Universal end-to-end verification for a running web app. Use whenever the user asks to test every feature end to end, run a full release check, verify a whole user journey from empty state to a published result, hunt bugs and bottlenecks, produce a screenshot report, or prove a build is ready for handover. Works for any stack because it reads a project adapter for the start commands, roles, routes, critical flows, and data policy, then runs an API matrix, destructive probes on database copies, a browser and mobile sweep, a performance pass, and a written report."
 whenToUse: "Use for end-to-end testing, release verification, full-feature acceptance, regression across a user journey, bug and bottleneck hunting, screenshot evidence, or a pre-handover quality gate on any web application."
-version: 1.2.0
+version: 1.3.0
 ---
 
 # r-e2e: universal end-to-end verification
@@ -18,6 +18,9 @@ A pass is only a pass when a command or a measurement produced it. The report mu
 3. A short defect list: fixed and verified, or open with a recommendation. Never hide an open defect in prose.
 4. A performance section with real medians and p95, not adjectives.
 5. A regression verdict when a previous run exists, from `scripts/compare-runs.mjs`.
+6. A permission matrix from `scripts/permission-matrix.mjs`: every route, every role, expected versus observed access.
+7. A response-shape diff from `scripts/snapshot-shape.mjs`: removed fields and type changes are breaking.
+8. A budget verdict from `scripts/check-budgets.mjs`: every p95 and max inside the adapter.
 
 ## Read the project adapter first
 
@@ -91,6 +94,12 @@ A sweep with `--baseline` also fails on a route that used to pass, a new console
 
 **A regression gate.** When a previous run exists, `scripts/compare-runs.mjs` must report 0 regressions and no removed checks. A failed route that used to pass blocks the release even if the rest of the matrix is green.
 
+**Permission matrix.** Every role and route pair must equal its declared expectation. One `allow` where `deny` was expected is a finding, not a warning.
+
+**Response shapes.** `snapshot-shape.mjs --compare` must report 0 breaking changes. Additions are allowed and listed.
+
+**Budgets.** `check-budgets.mjs` must report 0 violations. A breach fails even when the endpoint answers correctly.
+
 ## Phases
 
 ### Phase 0: freeze and baseline
@@ -115,6 +124,14 @@ Write or extend a harness that walks the entire domain lifecycle in one run, in 
 
 Read `references/method.md` for the check-writing rules and the failure-triage order. Most first-run failures are a wrong expectation or a state leak, not a product defect. Fix the harness first, re-run, then judge the product.
 
+Then record the shape of the main responses, not their values:
+
+```bash
+node scripts/snapshot-shape.mjs --manifest .e2e/shapes.json --out tmp/e2e/shapes.json
+```
+
+Keep that file as the contract baseline. Compare it on the next run; a removed field or a changed type is breaking, a new field is not.
+
 ### Phase 2: final green run on a copy
 
 Copy the dataset, start a second instance on a different port, and run the matrix with the adapter's base URL override. It must be 0 FAIL. Do not take screenshots from this run.
@@ -130,6 +147,18 @@ Read `references/method.md` for the probe list. Typical:
 - a state transition after the entity is frozen or closed.
 
 Run every probe on the disposable copy. Each probe needs an expected result before it runs. `references/domains.md` adds the domain-specific probes for money, inventory, jobs, files, real-time, multi-tenant, search, privacy, GraphQL, and email.
+
+Then run the permission matrix, because the UI can hide a route while the route still renders for the wrong role:
+
+```bash
+node scripts/permission-matrix.mjs \
+  --base "$BASE_URL" \
+  --routes .e2e/routes.json \
+  --roles admin,operator,pengesahan,anonymous \
+  --out tmp/e2e/permissions.json
+```
+
+The routes file declares a default per role and an `access` override per route. A denied route is detected by the adapter's `denyText`, a signed-out route by the login address. Credentials come from the env names in the role block.
 
 ### Phase 4: browser and screenshot pass
 
@@ -148,6 +177,14 @@ Use the adapter's benchmark list. Record median, p95, and max. Look for growth, 
 - correlated subqueries that grow with the number of entities,
 - payloads that ship more fields than the screen needs,
 - bundles that load a heavy library on every route.
+
+Then enforce the adapter budgets:
+
+```bash
+node scripts/check-budgets.mjs --evidence tmp/e2e/hasil.json --budgets .e2e/budgets.json
+```
+
+A budget breach is a finding even when the feature works. `compare-runs.mjs` reports a slower endpoint; `check-budgets.mjs` decides whether it crossed the line.
 
 ### Phase 6: fixes
 
@@ -212,6 +249,9 @@ It starts a local fixture server, exercises the runner, the comparison, the repo
 - `scripts/lib/runner.mjs`: HTTP client, assertions, polling, retry, GraphQL, evidence, benchmark.
 - `scripts/sweep.mjs`: config-driven browser sweep with accessibility checks and a baseline gate.
 - `scripts/compare-runs.mjs`: fail on a check, route, or performance regression between two runs.
+- `scripts/permission-matrix.mjs`: run every route as every role and compare with the declared expectation.
+- `scripts/snapshot-shape.mjs`: record and compare API response shapes, ignoring values.
+- `scripts/check-budgets.mjs`: enforce per-endpoint p95 and max budgets from the adapter.
 - `scripts/build-report.mjs`: build the Markdown and print-ready HTML from evidence.
 - `scripts/scan-sensitive.mjs`: local scanner for secrets, personal data, and absolute paths.
 - `scripts/selftest.mjs`: dependency-free test of the helpers, comparison, report builder, and scanner.

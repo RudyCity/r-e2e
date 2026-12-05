@@ -130,6 +130,22 @@ If a step is time-limited, extend the limit through the admin surface before the
 
 Without the reload, `coarse` stays false. A keyboard skip link may remain below 44 px; it is not a touch target, so exclude it from the verdict and say why.
 
+## Permission matrix
+
+The sweep proves one signed-in view. The permission matrix proves the boundary:
+
+```bash
+node scripts/permission-matrix.mjs \
+  --base "$BASE_URL" \
+  --routes .e2e/routes.json \
+  --roles admin,operator,pengesahan,anonymous \
+  --out tmp/e2e/permissions.json
+```
+
+Declare a `roles` block in the routes file with the environment variable names and a default expectation per role. Override per route with `access`. A denied route is detected by `denyText`; a signed-out route by the login path. The output is one row per role and route with `expected`, `actual`, and `pass`.
+
+Do not infer permission from the menu. A route can be absent from the navigation and still render for the wrong role.
+
 ## Screenshots
 
 - Save to `tmp/shots/`, then copy the final set to `docs/screenshots/<run>/`.

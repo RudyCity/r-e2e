@@ -42,7 +42,7 @@ Do not write a real password, token, or cookie in this file. Write the **name** 
 | user | `E2E_USER`, `E2E_PASS` | | |
 | admin | `E2E_ADMIN_USER`, `E2E_ADMIN_PASS` | | |
 
-Never put the values here. If a role is created by the test, say how and which throwaway name it uses.
+Never put the values here. If a role is created by the test, say how and which throwaway name it uses. The role defaults and per-route overrides live in the `roles` and `access` blocks of `.e2e/routes.json`; the matrix uses the same environment variable names.
 
 ## Routes
 
@@ -85,6 +85,10 @@ The numbers that must always add up or the permissions that must always hold.
 ## Artifacts
 
 - Evidence file: `tmp/e2e/hasil.json`
+- Shape manifest: `.e2e/shapes.json`
+- Shape baseline: `tmp/e2e/shapes-baseline.json`
+- Budgets: `.e2e/budgets.json`
+- Permission matrix: `tmp/e2e/permissions.json`
 - Screenshot directory: `tmp/shots`
 - Final gallery: `docs/screenshots/<run>/`
 - Report: `docs/e2e-report-<date>.md`

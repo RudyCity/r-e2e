@@ -138,3 +138,35 @@ These recur across stacks and are easy to miss when the happy path is green:
 - a public endpoint that leaks a name, a count, or an identity.
 
 If the invariant is money, votes, or stock, assert that the sum of the parts equals the whole after every mutation.
+
+## 9. Contract shapes
+
+A value change is normal; a structure change is a contract change. Snapshot the shape of the important responses with `snapshot-shape.mjs`:
+
+- object keys and their types,
+- array item shape, merged across items,
+- nullability,
+- nested objects.
+
+Compare against the previous snapshot. A removed key, a changed type, or a new nullable field is breaking. A new key is an addition and is reported, not failed. Keep the baseline in the repository or as a CI artifact.
+
+This catches the failure that a value assertion misses: the API returns 200, the screen still renders, and a field the client reads is gone.
+
+## 10. Permission matrix
+
+A hidden menu is not authorization. Run every route as every role:
+
+- `allow`: the page marker renders at the expected path,
+- `deny`: the adapter's denial text appears at the expected path,
+- `login`: the address ends at the login path.
+
+Declare a default per role and an override per route. The matrix should be small enough to read and complete enough that a new route without an expectation is visible. Pair it with the API-level forbidden checks in the matrix; the two must agree.
+
+A mismatch is a finding even if the page looks fine for the role you happened to test.
+
+## 11. Budgets
+
+Record median, p95, and max for every benchmarked endpoint. Store `default` and per-endpoint budgets in the adapter, then run `check-budgets.mjs`. A threshold is a decision, not a suggestion: a breach fails the release gate.
+
+Keep the budgets tied to a dataset size. A p95 budget on 200 rows does not apply to 3.000 rows. State the dataset in the budget note or the adapter.
+

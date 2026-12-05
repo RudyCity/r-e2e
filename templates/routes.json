@@ -4,6 +4,7 @@
   "variables": {
     "entityId": "1"
   },
+  "denyText": "You do not have access",
   "login": {
     "path": "/login",
     "user": "input[name=username]",
@@ -11,11 +12,16 @@
     "submit": "button[type=submit]",
     "settleMs": 2500
   },
+  "roles": {
+    "admin": { "userEnv": "E2E_ADMIN_USER", "passEnv": "E2E_ADMIN_PASS", "default": "allow" },
+    "operator": { "userEnv": "E2E_OPERATOR_USER", "passEnv": "E2E_OPERATOR_PASS", "default": "deny" },
+    "anonymous": { "anonymous": true, "default": "login" }
+  },
   "routes": [
-    { "name": "01-home", "path": "/", "auth": true, "marker": "h1" },
-    { "name": "02-dashboard", "path": "/dashboard", "auth": true, "marker": "h1" },
+    { "name": "01-home", "path": "/", "auth": true, "marker": "h1", "access": { "operator": "allow" } },
+    { "name": "02-dashboard", "path": "/dashboard", "auth": true, "marker": "h1", "access": { "operator": "allow" } },
     { "name": "03-entity", "path": "/entities/{entityId}", "auth": true, "marker": "h1" },
     { "name": "04-settings", "path": "/settings", "auth": true, "marker": "h1" },
-    { "name": "05-public", "path": "/public", "auth": false, "marker": "h1" }
+    { "name": "05-public", "path": "/public", "auth": false, "marker": "h1", "access": { "anonymous": "allow", "operator": "allow" } }
   ]
 }

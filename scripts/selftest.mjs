@@ -3,12 +3,13 @@
 // can prove the runner, the comparison, the report builder, and the scanner
 // before they are used against a real product.
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { at, createClient, createSuite, graphql, retry, until } from "./lib/runner.mjs";
+import { compareShapes, isBreaking, shapeOf } from "./lib/shape.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const work = join(here, "..", "tmp", "selftest");
@@ -31,7 +32,23 @@ function check(label, condition, detail) {
 
 function node(args) {
   const result = spawnSync(process.execPath, args, { encoding: "utf8", timeout: 30000 });
-  return { status: result.status, out: `${result.stdout ?? ""}${result.stderr ?? ""}` };
+  return { status: result.status, out: `${result.stdout ?? ""}${result.stderr ?? ""}${result.error?.message ?? ""}` };
+}
+
+/** Async spawn so the fixture server in this process can answer while it runs. */
+function nodeAsync(args) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, args, { stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    child.stdout.on("data", (chunk) => {
+      out += chunk;
+    });
+    child.stderr.on("data", (chunk) => {
+      out += chunk;
+    });
+    child.on("error", (error) => resolve({ status: null, out: `${out}${error.message}` }));
+    child.on("close", (status) => resolve({ status, out }));
+  });
 }
 
 const server = createServer((request, response) => {
@@ -175,6 +192,50 @@ try {
   const html = readFileSync(join(work, "report.html"), "utf8");
   check("markdown has the area table and gallery", markdown.includes("## 4. Results per area") && markdown.includes("![home]"), markdown.slice(0, 200));
   check("html embeds the screenshot", html.includes("<img") && html.includes("01-home.png"));
+
+  // ------------------------------------------------------------- shapes
+  const shape = shapeOf({ id: 1, tags: ["a", "b"], nested: { ok: true } });
+  check("shape keeps structure and drops values", shape.type === "object" && shape.keys.id.type === "number" && shape.keys.tags.type === "array");
+  const oldShape = { shapes: { item: { type: "object", keys: { id: { type: "number" }, name: { type: "string" } } } } };
+  const newShape = { shapes: { item: { type: "object", keys: { id: { type: "string" }, name: { type: "string" }, extra: { type: "boolean" } } } } };
+  const changes = compareShapes(oldShape, newShape);
+  check("shape comparison finds a type change", changes.some((change) => change.path === "item.id" && change.kind === "type" && isBreaking(change)));
+  check("shape comparison reports an addition as non-breaking", changes.some((change) => change.path === "item.extra" && !isBreaking(change)));
+
+  const manifest = {
+    baseUrl,
+    login: { path: "/api/auth/login", body: { password: { env: "FIXTURE_PASS" } } },
+    requests: [
+      { name: "health", path: "/api/health" },
+      { name: "items", path: "/api/items" },
+    ],
+  };
+  writeFileSync(join(work, "shapes.json"), JSON.stringify(manifest));
+  process.env.FIXTURE_PASS = fixturePassword;
+  const snapshot = await nodeAsync([join(here, "snapshot-shape.mjs"), "--manifest", join(work, "shapes.json"), "--out", join(work, "shapes-out.json")]);
+  check("snapshot-shape exits 0", snapshot.status === 0, snapshot.out.slice(0, 300));
+  const same = await nodeAsync([
+    join(here, "snapshot-shape.mjs"),
+    "--manifest",
+    join(work, "shapes.json"),
+    "--out",
+    join(work, "shapes-out.json"),
+    "--compare",
+    join(work, "shapes-out.json"),
+  ]);
+  check("snapshot comparison passes when nothing changed", same.status === 0, same.out.slice(0, 200));
+
+  // ------------------------------------------------------------ budgets
+  writeFileSync(
+    join(work, "perf.json"),
+    JSON.stringify({ performance: { "GET /api/items": { path: "/api/items", medianMs: 10, p95Ms: 20, maxMs: 30, samples: 15 } } }),
+  );
+  writeFileSync(join(work, "budgets-fail.json"), JSON.stringify({ default: { p95Ms: 100 }, endpoints: { "/api/items": { p95Ms: 15 } } }));
+  writeFileSync(join(work, "budgets-pass.json"), JSON.stringify({ default: { p95Ms: 100 }, endpoints: { "/api/items": { p95Ms: 50 } } }));
+  const budgetFail = node([join(here, "check-budgets.mjs"), "--evidence", join(work, "perf.json"), "--budgets", join(work, "budgets-fail.json")]);
+  check("budgets fail on a breach", budgetFail.status === 1 && budgetFail.out.includes("BREACH"), budgetFail.out.slice(0, 200));
+  const budgetPass = node([join(here, "check-budgets.mjs"), "--evidence", join(work, "perf.json"), "--budgets", join(work, "budgets-pass.json")]);
+  check("budgets pass under the limit", budgetPass.status === 0, budgetPass.out.slice(0, 200));
 
   // ----------------------------------------------------------- scanner
   const leakDir = join(work, "leak");

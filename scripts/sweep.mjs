@@ -7,9 +7,9 @@
 //
 // Credentials come from E2E_USER and E2E_PASS, never from the route file.
 
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { createAgent } from "./lib/agent.mjs";
 
 function parseArgs(argv) {
   const args = {
@@ -52,127 +52,48 @@ function parseArgs(argv) {
   return args;
 }
 
-/**
- * On Windows the PATH entry is a .cmd shim, which CreateProcess cannot start
- * without a shell. Resolve the native binary inside the npm package first, so
- * arguments never pass through a shell.
- */
-function resolveBin(bin) {
-  if (process.platform !== "win32") return { command: bin, shell: false };
-  if (bin.toLowerCase().endsWith(".exe")) return { command: bin, shell: false };
-  const arch = process.arch === "arm64" ? "arm64" : "x64";
-  const candidates = [];
-  for (const dir of (process.env.PATH ?? "").split(";").filter(Boolean)) {
-    candidates.push(join(dir, `${bin}.exe`));
-    candidates.push(join(dir, "node_modules", bin, "bin", `${bin}-win32-${arch}.exe`));
-  }
-  for (const candidate of candidates) {
-    if (existsSync(candidate)) return { command: candidate, shell: false };
-  }
-  return { command: bin, shell: true };
-}
-
-const args = parseArgs(process.argv.slice(2));
-const agent = resolveBin(args.bin);
-
-function run(commandArgs, timeout) {
-  const result = spawnSync(agent.command, commandArgs, {
-    encoding: "utf8",
-    timeout,
-    maxBuffer: 8 * 1024 * 1024,
-    shell: agent.shell,
-  });
-  if (result.error) throw new Error(`${args.bin} failed: ${result.error.message}`);
-  return { status: result.status, out: (result.stdout ?? "").trim(), err: (result.stderr ?? "").trim() };
-}
-
-function must(commandArgs, timeout) {
-  const result = run(commandArgs, timeout);
-  if (result.status !== 0) {
-    throw new Error(`${args.bin} ${commandArgs.join(" ")} exited ${result.status}: ${result.err || result.out}`);
-  }
-  return result.out;
-}
-
-/**
- * Start the browser daemon with ignored stdio. A daemon that inherits the
- * caller's stdout pipe keeps the pipe open and makes the first captured command
- * hang until the timeout.
- */
-function prime(timeout) {
-  spawnSync(agent.command, ["open", "about:blank"], {
-    stdio: "ignore",
-    timeout,
-    shell: agent.shell,
-  });
-}
-
 function substitute(value, vars) {
   return String(value).replace(/\{([a-zA-Z0-9_]+)\}/g, (match, name) => (name in vars ? String(vars[name]) : match));
 }
 
-function urlOf(timeout) {
-  const out = run(["get", "url"], timeout).out;
-  const match = out.match(/https?:\/\/[^\s]+/);
-  if (match) return match[0];
-  return (out.split(/\r?\n/).filter(Boolean).at(-1) ?? "").trim();
-}
-
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function waitForSelector(selector, timeout) {
-  const expression = Buffer.from(
-    `JSON.stringify(Boolean(document.querySelector(${JSON.stringify(selector)})))`,
-    "utf8",
-  ).toString("base64");
-  const deadline = Date.now() + timeout;
-  while (Date.now() < deadline) {
-    const out = run(["eval", "-b", expression], 8000).out;
-    if (out.replace(/^"|"$/g, "") === "true") return;
-    await sleep(250);
+function networkSummary(requests) {
+  const summary = { total: requests.length, clientErrors: 0, serverErrors: 0, networkErrors: 0 };
+  for (const request of requests) {
+    const status = Number(request.status ?? request.response?.status ?? 0);
+    if (status >= 500) summary.serverErrors += 1;
+    else if (status >= 400) summary.clientErrors += 1;
+    else if (status === 0 || request.failureText || request.failed) summary.networkErrors += 1;
   }
-  throw new Error(`selector not found after ${timeout} ms: ${selector}`);
+  return summary;
 }
 
+const args = parseArgs(process.argv.slice(2));
 const config = JSON.parse(readFileSync(args.routes, "utf8"));
 const base = (args.base || config.baseUrl || "").replace(/\/+$/, "");
 if (!base) throw new Error("set --base or baseUrl in the routes file");
 const vars = { ...(config.variables ?? {}), ...args.vars };
+const agent = createAgent({ bin: args.bin, timeout: args.timeout });
 
 mkdirSync(args.shots, { recursive: true });
 mkdirSync(dirname(args.out), { recursive: true });
 
 const [width, height] = args.viewport.split("x").map(Number);
-prime(args.timeout);
-// A sweep must start from a known session. Without this, a previous signed-in
-// run makes /login redirect to the dashboard and the public pass lies.
-if (!args.keepSession) must(["cookies", "clear"], args.timeout);
-must(["set", "viewport", String(width), String(height)], args.timeout);
+agent.prime();
+if (!args.keepSession) agent.cookiesClear();
+agent.setViewport(width, height);
 
 if (args.signIn) {
   const login = config.login;
   if (!login?.path) throw new Error("routes file has no login block");
-  const user = process.env.E2E_USER;
-  const pass = process.env.E2E_PASS;
-  if (!user || !pass) throw new Error("set E2E_USER and E2E_PASS for --sign-in");
-
-  must(["cookies", "clear"], args.timeout);
-  must(["open", `${base}${login.path}`], args.timeout);
-  run(["wait", "--load", "networkidle"], args.timeout);
-  await sleep(300);
-  await waitForSelector(login.user ?? "input[name=username]", Math.min(args.timeout, 20000));
-  must(["click", login.user ?? "input[name=username]"], args.timeout);
-  must(["keyboard", "type", user], args.timeout);
-  must(["click", login.pass ?? "input[type=password]"], args.timeout);
-  must(["keyboard", "type", pass], args.timeout);
-  must(["press", "Enter"], args.timeout);
-  await sleep(Number(login.settleMs ?? 2500));
-  const landed = urlOf(args.timeout);
-  if (landed.includes(login.path.split("?")[0])) {
-    throw new Error(`sign-in did not leave ${login.path}; still at ${landed}`);
-  }
+  const landed = await agent.signIn({
+    baseUrl: base,
+    path: login.path,
+    userSelector: login.user ?? "input[name=username]",
+    passSelector: login.pass ?? "input[type=password]",
+    userValue: process.env.E2E_USER,
+    passValue: process.env.E2E_PASS,
+    settleMs: Number(login.settleMs ?? 2500),
+  });
   console.log(`signed in, now at ${landed}`);
 }
 
@@ -181,17 +102,18 @@ for (const route of config.routes ?? []) {
   const path = substitute(route.path, vars);
   const target = `${base}${path}`;
   const marker = route.marker ?? "h1";
-  must(["open", target], args.timeout);
+  agent.networkClear();
+  agent.open(target);
 
   let current = "";
   for (let attempt = 0; attempt < 12; attempt += 1) {
-    await sleep(300);
-    current = urlOf(args.timeout);
+    await agent.sleep(300);
+    current = agent.url();
     if (current.split("?")[0] === target.split("?")[0]) break;
   }
 
-  run(["wait", "--load", "networkidle"], args.timeout);
-  await sleep(250);
+  agent.run(["wait", "--load", "networkidle"]);
+  await agent.sleep(250);
 
   const expression = `JSON.stringify({
     path: location.pathname,
@@ -219,20 +141,17 @@ for (const route of config.routes ?? []) {
       return rect.width > 0 && rect.height > 0 && (rect.width < 44 || rect.height < 44);
     }).length
   })`;
-  const encoded = Buffer.from(expression, "utf8").toString("base64");
-  const raw = must(["eval", "-b", encoded], args.timeout);
   let measure = null;
   try {
-    let text = raw.trim();
-    if (text.startsWith('"')) text = JSON.parse(text);
-    measure = JSON.parse(text);
+    measure = agent.evalJson(expression);
   } catch {
     measure = null;
   }
 
-  const errors = run(["errors", "--clear"], args.timeout);
+  const errors = agent.errors();
+  const network = networkSummary(agent.networkRequests());
   const screenshot = join(args.shots, `${route.name}.png`);
-  run(["screenshot", screenshot], args.timeout);
+  agent.screenshot(screenshot);
 
   const redirected = !measure || measure.path !== path.split("?")[0];
   const passed =
@@ -243,7 +162,9 @@ for (const route of config.routes ?? []) {
     measure.imgNoAlt === 0 &&
     measure.unnamedControls === 0 &&
     String(measure.lang ?? "").length > 0 &&
-    errors.out.length === 0;
+    errors.length === 0 &&
+    network.serverErrors === 0 &&
+    network.networkErrors === 0;
 
   results.push({
     name: route.name,
@@ -252,17 +173,18 @@ for (const route of config.routes ?? []) {
     finalUrl: current,
     redirected,
     ...measure,
-    errors: errors.out,
+    network,
+    errors,
     pass: passed,
     screenshot,
   });
   console.log(
-    `${passed ? "PASS" : "FAIL"}  ${route.name}  redirected=${redirected} marker=${measure?.marker ?? "?"} overflow=${measure?.overflow ?? "?"} imgNoAlt=${measure?.imgNoAlt ?? "?"} unnamed=${measure?.unnamedControls ?? "?"} lang=${measure?.lang ? "ok" : "missing"} errors=${errors.out.length}`,
+    `${passed ? "PASS" : "FAIL"}  ${route.name}  redirected=${redirected} marker=${measure?.marker ?? "?"} overflow=${measure?.overflow ?? "?"} unnamed=${measure?.unnamedControls ?? "?"} 5xx=${network.serverErrors} neterr=${network.networkErrors} errors=${errors.length}`,
   );
 }
 
 // Compare with a previous sweep so a release gate catches a route that used to
-// pass, a new console error, a new overflow, or a new unnamed control.
+// pass, a new console error, a new overflow, or a new failed request.
 const regressions = [];
 if (args.baseline) {
   const baseline = JSON.parse(readFileSync(args.baseline, "utf8"));
@@ -276,6 +198,8 @@ if (args.baseline) {
     if (String(route.errors ?? "").length > String(previous.errors ?? "").length) reasons.push("new console error");
     if (Number(previous.overflow ?? 0) <= 0 && Number(route.overflow ?? 0) > 0) reasons.push("new overflow");
     if (Number(route.unnamedControls ?? 0) > Number(previous.unnamedControls ?? 0)) reasons.push("new unnamed control");
+    if (Number(route.network?.serverErrors ?? 0) > Number(previous.network?.serverErrors ?? 0)) reasons.push("new 5xx");
+    if (Number(route.network?.networkErrors ?? 0) > Number(previous.network?.networkErrors ?? 0)) reasons.push("new network error");
     if (reasons.length > 0) regressions.push({ name: route.name, reasons, before: previous, after: route });
   }
   for (const name of old.keys()) {

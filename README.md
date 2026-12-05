@@ -55,7 +55,38 @@ The product-specific knowledge lives in one adapter file, `.e2e/PROJECT.md`, so 
      --tolerance 25
    ```
 
-8. Build the report from the evidence:
+8. Check every route as every role:
+
+   ```bash
+   node .agents/skills/r-e2e/scripts/permission-matrix.mjs \
+     --base "$E2E_BASE_URL" \
+     --routes .e2e/routes.json \
+     --roles admin,operator,anonymous \
+     --out tmp/e2e/permissions.json
+   ```
+
+9. Snapshot response shapes and compare them between releases:
+
+   ```bash
+   node .agents/skills/r-e2e/scripts/snapshot-shape.mjs \
+     --manifest .e2e/shapes.json \
+     --out tmp/e2e/shapes.json
+
+   node .agents/skills/r-e2e/scripts/snapshot-shape.mjs \
+     --manifest .e2e/shapes.json \
+     --out tmp/e2e/shapes.json \
+     --compare tmp/e2e/shapes-before.json
+   ```
+
+10. Enforce performance budgets:
+
+    ```bash
+    node .agents/skills/r-e2e/scripts/check-budgets.mjs \
+      --evidence tmp/e2e/hasil.json \
+      --budgets .e2e/budgets.json
+    ```
+
+11. Build the report from the evidence:
 
    ```bash
    node .agents/skills/r-e2e/scripts/build-report.mjs \
@@ -67,7 +98,7 @@ The product-specific knowledge lives in one adapter file, `.e2e/PROJECT.md`, so 
      --out-html docs/e2e-report-01.html
    ```
 
-9. Before publishing a report or a repository, scan the tree and run the helper self-test:
+12. Before publishing a report or a repository, scan the tree and run the helper self-test:
 
    ```bash
    node .agents/skills/r-e2e/scripts/selftest.mjs
@@ -90,9 +121,14 @@ templates/
   report.md              report skeleton
 scripts/
   lib/runner.mjs         HTTP client, assertions, polling, retry, GraphQL, benchmark
+  lib/agent.mjs          shared agent-browser wrapper
+  lib/shape.mjs          response-shape recorder and comparator
   example-matrix.mjs     minimal harness to copy
-  sweep.mjs              config-driven browser sweep with accessibility and baseline gates
+  sweep.mjs              browser sweep with accessibility, network, and baseline gates
+  permission-matrix.mjs  run every route as every role and compare with expectations
+  snapshot-shape.mjs     record and compare API response shapes
   compare-runs.mjs       fail on a check, route, or performance regression
+  check-budgets.mjs      enforce per-endpoint p95 and max budgets
   build-report.mjs       Markdown and print-ready HTML from evidence
   scan-sensitive.mjs     secret, personal-data, and absolute-path scanner
   selftest.mjs           dependency-free test of the helpers
