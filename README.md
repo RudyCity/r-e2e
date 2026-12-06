@@ -171,6 +171,7 @@ scripts/
   db-integrity.mjs       trusted database checks from the adapter
   openapi-check.mjs      validate shapes against an OpenAPI document
   webhook-capture.mjs    receive and inspect an outgoing webhook
+  smtp-capture.mjs       receive outgoing email with a local SMTP sink
   build-report.mjs       Markdown and print-ready HTML from evidence
   scan-sensitive.mjs     secret, personal-data, and absolute-path scanner
   selftest.mjs           dependency-free test of the helpers

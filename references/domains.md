@@ -254,7 +254,7 @@ What to test:
 - a retry sends one message,
 - the message content does not contain a secret.
 
-If the project has no mail catcher, use a local SMTP sink or an outbox table. Never send to a real address from an automated test.
+If the project has no mail catcher, use `scripts/smtp-capture.mjs`: point the app at `smtp://127.0.0.1:<port>`, trigger the mail, and inspect the captured envelope and body. It is a test sink, not a mail server. Never send to a real address from an automated test.
 
 For an outgoing webhook, point the app at `scripts/webhook-capture.mjs`, trigger the event, and inspect the captured headers and body. The script redacts `authorization` and `cookie` but keeps signature headers for verification. Send the same event twice and assert idempotency.
 

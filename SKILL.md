@@ -2,7 +2,7 @@
 name: r-e2e
 description: "Universal end-to-end verification for a running web app. Use whenever the user asks to test every feature end to end, run a full release check, verify a whole user journey from empty state to a published result, hunt bugs and bottlenecks, produce a screenshot report, or prove a build is ready for handover. Works for any stack because it reads a project adapter for the start commands, roles, routes, critical flows, and data policy, then runs an API matrix, destructive probes on database copies, a browser and mobile sweep, a performance pass, and a written report."
 whenToUse: "Use for end-to-end testing, release verification, full-feature acceptance, regression across a user journey, bug and bottleneck hunting, screenshot evidence, or a pre-handover quality gate on any web application."
-version: 1.4.0
+version: 1.4.1
 ---
 
 # r-e2e: universal end-to-end verification
@@ -316,6 +316,7 @@ It starts a local fixture server, exercises the runner, the comparison, the repo
 - `scripts/db-integrity.mjs`: run trusted database checks from the adapter.
 - `scripts/openapi-check.mjs`: validate recorded shapes against an OpenAPI document.
 - `scripts/webhook-capture.mjs`: receive an outgoing webhook and inspect the request.
+- `scripts/smtp-capture.mjs`: receive outgoing email with a minimal local SMTP sink.
 - `scripts/build-report.mjs`: build the Markdown and print-ready HTML from evidence.
 - `scripts/scan-sensitive.mjs`: local scanner for secrets, personal data, and absolute paths.
 - `scripts/selftest.mjs`: dependency-free test of the helpers, comparison, report builder, and scanner.
