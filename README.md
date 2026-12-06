@@ -133,6 +133,18 @@ The product-specific knowledge lives in one adapter file, `.e2e/PROJECT.md`, so 
    node .agents/skills/r-e2e/scripts/scan-sensitive.mjs .
    ```
 
+## Global install
+
+Install the skill for every project on this machine:
+
+```bash
+node scripts/install-global.mjs --force
+```
+
+The default target is `~/.agents/skills/r-e2e`. Use `--dir` to choose another directory. The installer copies the skill without `.git`, `node_modules`, `tmp`, or build output. It refuses to overwrite an existing target unless `--force` is passed.
+
+The project adapter stays local. Each repository still needs its own `.e2e/PROJECT.md` and `.e2e/routes.json`.
+
 ## Layout
 
 ```
@@ -175,6 +187,7 @@ scripts/
   build-report.mjs       Markdown and print-ready HTML from evidence
   scan-sensitive.mjs     secret, personal-data, and absolute-path scanner
   selftest.mjs           dependency-free test of the helpers
+  install-global.mjs     copy the skill into ~/.agents/skills/r-e2e
 ```
 
 ## The run order that matters
