@@ -96,6 +96,43 @@ Run it at 1440x900, then at 390x844. Keep the two result files separate. Run the
 
 Pass the previous sweep with `--baseline` to fail on a route that used to pass, a new console error, a new overflow, or a new unnamed control. For the API matrix, `scripts/compare-runs.mjs` does the same for checks and timings.
 
+## Visual diff
+
+A layout can break without changing the text, the overflow, or the console. Compare the live page with a screenshot from the previous sweep:
+
+```bash
+node scripts/visual-diff.mjs --base "$BASE_URL" --routes .e2e/routes.json \
+  --baseline tmp/shots/previous --out tmp/e2e/visual.json \
+  --diff-dir tmp/e2e/diffs --max-diff 0.5 --sign-in
+```
+
+Use the same viewport, theme, data, and redaction selectors for both runs. A missing baseline fails unless `--allow-missing` is passed. The diff image for each route is written to `--diff-dir`.
+
+## Redaction
+
+Add a global `redact` selector list to the routes file, or a `redact` list on one route. The sweep applies the selectors before the screenshot:
+
+```json
+{
+  "redact": ["[data-pii]", ".voter-identity"],
+  "routes": [{ "name": "09-voters", "path": "/voters", "redact": [".email"] }]
+}
+```
+
+The elements get an opaque black fill, transparent text, and a dark image filter. The page is not changed on disk, and the next navigation starts clean. Use a solid cover, never a blur.
+
+## Crawler
+
+When a new screen is added and the hand-written route list is stale, crawl the links:
+
+```bash
+node scripts/crawl.mjs --base "$BASE_URL" --start /dashboard \
+  --depth 2 --max 50 --out .e2e/routes-crawl.json --sign-in \
+  --login-config .e2e/routes.json
+```
+
+The crawler skips logout, delete, create, and edit links. Review the result, add the `access` expectations, and merge it into the real route file. A route that is absent from the menu can still exist.
+
 `routes.json` supports:
 
 - `baseUrl`: default base,

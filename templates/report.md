@@ -85,6 +85,12 @@ All files are in `docs/screenshots/[run]/`.
 | Destructive probes | [command] | [n/n] |
 | Browser desktop | [n routes, size] | [errors, overflow] |
 | Browser phone | [n routes, size] | [errors, overflow] |
+| Permission matrix | [command] | [n/n] |
+| Response shapes | [command] | [0 breaking] |
+| Visual diff | [command] | [n/n under threshold] |
+| State audit | [command] | [n/n] |
+| Stability | [command] | [0 flaky] |
+| Database checks | [command] | [n/n] |
 | Secrets scan | `node scripts/scan-sensitive.mjs .` | [clean or findings] |
 
 ## 9. Priority recommendations

@@ -69,5 +69,6 @@ Before delivery, answer:
 - Does every fixed finding have a verification line?
 - Is every open finding also in the project defect ledger?
 - Does every performance number state its dataset?
+- Do the visual, state, stability, database, and OpenAPI gates appear in the final verification table when they ran?
 - Is every screenshot free of personal data and secrets?
 - Can a second engineer rerun the matrix from the method section without asking a question?

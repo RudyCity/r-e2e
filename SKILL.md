@@ -2,7 +2,7 @@
 name: r-e2e
 description: "Universal end-to-end verification for a running web app. Use whenever the user asks to test every feature end to end, run a full release check, verify a whole user journey from empty state to a published result, hunt bugs and bottlenecks, produce a screenshot report, or prove a build is ready for handover. Works for any stack because it reads a project adapter for the start commands, roles, routes, critical flows, and data policy, then runs an API matrix, destructive probes on database copies, a browser and mobile sweep, a performance pass, and a written report."
 whenToUse: "Use for end-to-end testing, release verification, full-feature acceptance, regression across a user journey, bug and bottleneck hunting, screenshot evidence, or a pre-handover quality gate on any web application."
-version: 1.3.0
+version: 1.4.0
 ---
 
 # r-e2e: universal end-to-end verification
@@ -21,6 +21,10 @@ A pass is only a pass when a command or a measurement produced it. The report mu
 6. A permission matrix from `scripts/permission-matrix.mjs`: every route, every role, expected versus observed access.
 7. A response-shape diff from `scripts/snapshot-shape.mjs`: removed fields and type changes are breaking.
 8. A budget verdict from `scripts/check-budgets.mjs`: every p95 and max inside the adapter.
+9. A visual diff from `scripts/visual-diff.mjs`, against a previous sweep with the same viewport and data.
+10. A state audit from `scripts/state-audit.mjs`: loading, empty, and error screens are actually reachable.
+11. A stability report from `scripts/stability.mjs`: repeat the matrix or the edge probes and flag flaky checks.
+12. Database checks from `scripts/db-integrity.mjs` and an OpenAPI check from `scripts/openapi-check.mjs` when the project has those contracts.
 
 ## Read the project adapter first
 
@@ -100,6 +104,14 @@ A sweep with `--baseline` also fails on a route that used to pass, a new console
 
 **Budgets.** `check-budgets.mjs` must report 0 violations. A breach fails even when the endpoint answers correctly.
 
+**Visual diff.** Every checked route is under the configured percentage of changed pixels. A missing baseline is a failure unless the adapter marks the route as new.
+
+**State audit.** Every declared loading, empty, and error state is reachable and shows its expected text or selector.
+
+**Stability.** No flaky check and no failing check across the repeats. One flip is a finding.
+
+**Database and OpenAPI.** 0 database violations and 0 breaking shape errors against the published contract.
+
 ## Phases
 
 ### Phase 0: freeze and baseline
@@ -132,6 +144,12 @@ node scripts/snapshot-shape.mjs --manifest .e2e/shapes.json --out tmp/e2e/shapes
 
 Keep that file as the contract baseline. Compare it on the next run; a removed field or a changed type is breaking, a new field is not.
 
+If the project publishes an OpenAPI document, validate the snapshot against it:
+
+```bash
+node scripts/openapi-check.mjs --spec openapi.json --manifest .e2e/shapes.json --shapes tmp/e2e/shapes.json
+```
+
 ### Phase 2: final green run on a copy
 
 Copy the dataset, start a second instance on a different port, and run the matrix with the adapter's base URL override. It must be 0 FAIL. Do not take screenshots from this run.
@@ -160,6 +178,22 @@ node scripts/permission-matrix.mjs \
 
 The routes file declares a default per role and an `access` override per route. A denied route is detected by the adapter's `denyText`, a signed-out route by the login address. Credentials come from the env names in the role block.
 
+Then force the loading, empty, and error states through the local proxy:
+
+```bash
+node scripts/state-audit.mjs --config .e2e/states.json --out tmp/e2e/states.json --sign-in
+```
+
+The proxy replaces a matching API response with an empty body, a failure, or a delayed body. A screen that only works with data is not finished.
+
+For a race that appears intermittently, repeat the probe and report flaky checks:
+
+```bash
+node scripts/stability.mjs --repeat 10 \
+  --evidence "tmp/stability/run-{i}.json" -- \
+  node scripts/e2e-edge.ts
+```
+
 ### Phase 4: browser and screenshot pass
 
 Read `references/browser.md`. It covers the desktop and mobile sweep, multi-role sessions, a multi-step kiosk or wizard flow, public pages, touch-target measurement, and screenshot discipline.
@@ -167,6 +201,17 @@ Read `references/browser.md`. It covers the desktop and mobile sweep, multi-role
 `templates/routes.json` and `scripts/sweep.mjs` are the starting point. The sweep is config-driven, so the same script works on the next project after the routes file changes. It fails on a missing page marker, a redirect to login, horizontal overflow, a console error, a missing `lang`, an unnamed control, or an image without an `alt` attribute. It records small touch targets and duplicate ids as diagnostics.
 
 Run it once as an admin and once signed out. Compare a new sweep with the previous one with `--baseline`, and compare a new matrix with `scripts/compare-runs.mjs`. A route that used to pass and now fails is a regression, even if the page still renders.
+
+Use `redact` in the routes file, or the global selector list, to cover personal data before the screenshot. The redaction is applied in the page and affects the image, not the DOM on disk.
+
+After the sweep, diff the pages against the previous screenshot set:
+
+```bash
+node scripts/visual-diff.mjs --base "$BASE_URL" --routes .e2e/routes.json \
+  --baseline tmp/shots/previous --out tmp/e2e/visual.json --diff-dir tmp/e2e/diffs --sign-in
+```
+
+The baseline and the current run must use the same viewport, theme, data, and redaction selectors. A layout break that changes no text and causes no overflow only shows up here.
 
 ### Phase 5: performance
 
@@ -185,6 +230,14 @@ node scripts/check-budgets.mjs --evidence tmp/e2e/hasil.json --budgets .e2e/budg
 ```
 
 A budget breach is a finding even when the feature works. `compare-runs.mjs` reports a slower endpoint; `check-budgets.mjs` decides whether it crossed the line.
+
+Then check the data itself, when the adapter provides trusted queries:
+
+```bash
+node scripts/db-integrity.mjs --checks .e2e/db-checks.json --out tmp/e2e/db.json
+```
+
+Orphans, duplicates, a negative counter, and a total that no longer matches its parts do not always show up through the API. Run these checks on the copy, never on production.
 
 ### Phase 6: fixes
 
@@ -245,6 +298,10 @@ It starts a local fixture server, exercises the runner, the comparison, the repo
 - `templates/PROJECT.md`: the adapter to fill for each project.
 - `templates/routes.json`: route list for the browser sweep.
 - `templates/report.md`: report skeleton.
+- `templates/states.json`: loading, empty, and error cases.
+- `templates/shapes.json`: response-shape manifest.
+- `templates/budgets.json`: performance thresholds.
+- `templates/db-checks.json`: database integrity checks.
 - `scripts/example-matrix.mjs`: a minimal matrix harness to copy.
 - `scripts/lib/runner.mjs`: HTTP client, assertions, polling, retry, GraphQL, evidence, benchmark.
 - `scripts/sweep.mjs`: config-driven browser sweep with accessibility checks and a baseline gate.
@@ -252,6 +309,13 @@ It starts a local fixture server, exercises the runner, the comparison, the repo
 - `scripts/permission-matrix.mjs`: run every route as every role and compare with the declared expectation.
 - `scripts/snapshot-shape.mjs`: record and compare API response shapes, ignoring values.
 - `scripts/check-budgets.mjs`: enforce per-endpoint p95 and max budgets from the adapter.
+- `scripts/visual-diff.mjs`: pixel diff the live pages against a previous screenshot set.
+- `scripts/state-audit.mjs`: force loading, empty, and error responses through a local proxy.
+- `scripts/stability.mjs`: repeat a command and report flaky checks.
+- `scripts/crawl.mjs`: discover same-origin routes and build a sweep list.
+- `scripts/db-integrity.mjs`: run trusted database checks from the adapter.
+- `scripts/openapi-check.mjs`: validate recorded shapes against an OpenAPI document.
+- `scripts/webhook-capture.mjs`: receive an outgoing webhook and inspect the request.
 - `scripts/build-report.mjs`: build the Markdown and print-ready HTML from evidence.
 - `scripts/scan-sensitive.mjs`: local scanner for secrets, personal data, and absolute paths.
 - `scripts/selftest.mjs`: dependency-free test of the helpers, comparison, report builder, and scanner.

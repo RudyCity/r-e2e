@@ -1,0 +1,28 @@
+{
+  "$comment": "Copy to .e2e/shapes.json. Credentials are environment variable names, never values.",
+  "baseUrl": "http://127.0.0.1:3000",
+  "login": {
+    "path": "/api/auth/login",
+    "body": {
+      "username": {
+        "env": "E2E_USER"
+      },
+      "password": {
+        "env": "E2E_PASS"
+      }
+    }
+  },
+  "requests": [
+    {
+      "name": "health",
+      "path": "/api/health"
+    },
+    {
+      "name": "list",
+      "path": "/api/items",
+      "query": {
+        "page": "1"
+      }
+    }
+  ]
+}

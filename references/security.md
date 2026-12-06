@@ -34,6 +34,8 @@ Redaction must be irreversible in the delivered file. A blur or a semi-transpare
 
 Check the image at full size, not just the thumbnail. Pagination, a second column, or a tooltip can reintroduce the field.
 
+The sweep supports selector-based redaction. Add `redact` to the routes file or to one route, and the listed elements are covered with an opaque black fill before the screenshot. The cover is applied in the live page, not written back to the app. Keep the selector list in the adapter so every run uses the same cover.
+
 ## Report redaction
 
 Before publishing a report:

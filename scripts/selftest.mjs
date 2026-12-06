@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { at, createClient, createSuite, graphql, retry, until } from "./lib/runner.mjs";
 import { compareShapes, isBreaking, shapeOf } from "./lib/shape.mjs";
+import { validateShape } from "./lib/openapi.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const work = join(here, "..", "tmp", "selftest");
@@ -236,6 +237,88 @@ try {
   check("budgets fail on a breach", budgetFail.status === 1 && budgetFail.out.includes("BREACH"), budgetFail.out.slice(0, 200));
   const budgetPass = node([join(here, "check-budgets.mjs"), "--evidence", join(work, "perf.json"), "--budgets", join(work, "budgets-pass.json")]);
   check("budgets pass under the limit", budgetPass.status === 0, budgetPass.out.slice(0, 200));
+
+  // ------------------------------------------------------------- openapi
+  const spec = {
+    openapi: "3.0.0",
+    paths: {
+      "/api/items": {
+        get: {
+          responses: {
+            200: {
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    required: ["items"],
+                    properties: {
+                      items: { type: "array", items: { $ref: "#/components/schemas/Item" } },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    components: {
+      schemas: {
+        Item: {
+          type: "object",
+          required: ["id", "name"],
+          properties: { id: { type: "integer" }, name: { type: "string" } },
+        },
+      },
+    },
+  };
+  const validShape = { type: "object", keys: { items: { type: "array", items: { type: "object", keys: { id: { type: "number" }, name: { type: "string" } } } } } };
+  const invalidShape = { type: "object", keys: { items: { type: "array", items: { type: "object", keys: { id: { type: "number" } } } } } };
+  const validErrors = validateShape(spec, spec.paths["/api/items"].get.responses[200].content["application/json"].schema, validShape);
+  const invalidErrors = validateShape(spec, spec.paths["/api/items"].get.responses[200].content["application/json"].schema, invalidShape);
+  check("openapi accepts a matching shape", validErrors.length === 0, validErrors);
+  check("openapi reports a missing required field", invalidErrors.some((error) => error.kind === "required"), invalidErrors);
+
+  // ----------------------------------------------------------- stability
+  const flakyScript = join(work, "flaky.mjs");
+  writeFileSync(
+    flakyScript,
+    `import { mkdirSync, writeFileSync } from "node:fs"; import { dirname } from "node:path";
+     const index = Number(process.env.E2E_RUN_INDEX ?? 0);
+     const target = process.argv[2].replace("{i}", String(index));
+     mkdirSync(dirname(target), { recursive: true });
+     writeFileSync(target, JSON.stringify({ checks: [
+       { area: "a", label: "toggle", pass: index % 2 === 0 },
+       { area: "a", label: "always", pass: true }
+     ] }));`,
+  );
+  const flakyRun = node([
+    join(here, "stability.mjs"),
+    "--repeat",
+    "3",
+    "--evidence",
+    join(work, "stability", "run-{i}.json"),
+    "--out",
+    join(work, "stability.json"),
+    "--",
+    process.execPath,
+    flakyScript,
+    join(work, "stability", "run-{i}.json"),
+  ]);
+  check("stability detects a flaky check", flakyRun.status === 1 && flakyRun.out.includes("FLAKY"), flakyRun.out.slice(0, 300));
+
+  // --------------------------------------------------------- db integrity
+  writeFileSync(
+    join(work, "db-checks.json"),
+    JSON.stringify({
+      checks: [
+        { name: "zero", command: `node -e "console.log(0)"`, equals: 0 },
+        { name: "five", command: `node -e "console.log(5)"`, max: 0 },
+      ],
+    }),
+  );
+  const dbRun = node([join(here, "db-integrity.mjs"), "--checks", join(work, "db-checks.json"), "--out", join(work, "db.json")]);
+  check("db integrity fails on an out-of-range value", dbRun.status === 1 && dbRun.out.includes("maximum"), dbRun.out.slice(0, 200));
 
   // ----------------------------------------------------------- scanner
   const leakDir = join(work, "leak");

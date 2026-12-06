@@ -88,6 +88,10 @@ The numbers that must always add up or the permissions that must always hold.
 - Shape manifest: `.e2e/shapes.json`
 - Shape baseline: `tmp/e2e/shapes-baseline.json`
 - Budgets: `.e2e/budgets.json`
+- State audit: `.e2e/states.json`
+- Database checks: `.e2e/db-checks.json`
+- OpenAPI document: `openapi.json`, when the project publishes one
+- Visual baseline: the screenshot directory of the previous sweep
 - Permission matrix: `tmp/e2e/permissions.json`
 - Screenshot directory: `tmp/shots`
 - Final gallery: `docs/screenshots/<run>/`

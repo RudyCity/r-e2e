@@ -1,0 +1,15 @@
+{
+  "$comment": "Copy to .e2e/budgets.json. Keys may be the evidence label with or without the bench: prefix, or the request path.",
+  "default": {
+    "p95Ms": 100,
+    "maxMs": 500
+  },
+  "endpoints": {
+    "list 200 rows": {
+      "p95Ms": 25
+    },
+    "/api/items": {
+      "p95Ms": 50
+    }
+  }
+}

@@ -139,7 +139,52 @@ These recur across stacks and are easy to miss when the happy path is green:
 
 If the invariant is money, votes, or stock, assert that the sum of the parts equals the whole after every mutation.
 
-## 9. Contract shapes
+## 9. State audit
+
+A screen that only works with data is not finished. Force each state through a local proxy:
+
+- empty: a successful response with no rows,
+- loading: a delayed response, checked before it resolves,
+- error: a 4xx, 5xx, or network failure,
+- for each state, assert the visible text or the skeleton selector and the next action.
+
+The proxy forwards the real app and replaces only the matching API response. Run the audit with the same role as the screen. A page that renders a blank list without a heading or a retry is a finding.
+
+## 10. Stability
+
+A race that fails once in fifty runs is still a release risk. Repeat a probe and compare each check:
+
+- stable pass,
+- stable fail,
+- flaky, meaning it both passed and failed.
+
+One flip is a finding. Keep the evidence per run and the aggregate. Rerun a flaky check with more repeats before deciding whether it is the product or the harness.
+
+## 11. Database integrity
+
+The API can hide a broken row. Run trusted checks on the copy:
+
+- orphan children,
+- duplicate unique keys,
+- a counter below zero,
+- a stored total that no longer equals its parts,
+- a soft-deleted row still counted.
+
+The command comes from the adapter. Review it before execution and run it on the copy, never on production.
+
+## 12. OpenAPI
+
+When the project publishes a spec, validate the recorded response shape against it:
+
+- required fields,
+- property types,
+- array item shape,
+- nullability,
+- fields not allowed by the schema.
+
+This is a shape check, not a value check. Use the API matrix for values and the OpenAPI check for the contract.
+
+## 13. Contract shapes
 
 A value change is normal; a structure change is a contract change. Snapshot the shape of the important responses with `snapshot-shape.mjs`:
 
@@ -152,7 +197,7 @@ Compare against the previous snapshot. A removed key, a changed type, or a new n
 
 This catches the failure that a value assertion misses: the API returns 200, the screen still renders, and a field the client reads is gone.
 
-## 10. Permission matrix
+## 14. Permission matrix
 
 A hidden menu is not authorization. Run every route as every role:
 
@@ -164,7 +209,7 @@ Declare a default per role and an override per route. The matrix should be small
 
 A mismatch is a finding even if the page looks fine for the role you happened to test.
 
-## 11. Budgets
+## 15. Budgets
 
 Record median, p95, and max for every benchmarked endpoint. Store `default` and per-endpoint budgets in the adapter, then run `check-budgets.mjs`. A threshold is a decision, not a suggestion: a breach fails the release gate.
 

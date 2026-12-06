@@ -5,6 +5,7 @@
     "entityId": "1"
   },
   "denyText": "You do not have access",
+  "redact": ["[data-pii]"],
   "login": {
     "path": "/login",
     "user": "input[name=username]",
@@ -20,7 +21,7 @@
   "routes": [
     { "name": "01-home", "path": "/", "auth": true, "marker": "h1", "access": { "operator": "allow" } },
     { "name": "02-dashboard", "path": "/dashboard", "auth": true, "marker": "h1", "access": { "operator": "allow" } },
-    { "name": "03-entity", "path": "/entities/{entityId}", "auth": true, "marker": "h1" },
+    { "name": "03-entity", "path": "/entities/{entityId}", "auth": true, "marker": "h1", "redact": [".email", "[data-pii]"] },
     { "name": "04-settings", "path": "/settings", "auth": true, "marker": "h1" },
     { "name": "05-public", "path": "/public", "auth": false, "marker": "h1", "access": { "anonymous": "allow", "operator": "allow" } }
   ]

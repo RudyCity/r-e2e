@@ -151,6 +151,8 @@ for (const route of config.routes ?? []) {
   const errors = agent.errors();
   const network = networkSummary(agent.networkRequests());
   const screenshot = join(args.shots, `${route.name}.png`);
+  const redactSelectors = [...(config.redact ?? []), ...(route.redact ?? [])];
+  if (redactSelectors.length > 0) agent.redact(redactSelectors);
   agent.screenshot(screenshot);
 
   const redirected = !measure || measure.path !== path.split("?")[0];
@@ -174,6 +176,7 @@ for (const route of config.routes ?? []) {
     redirected,
     ...measure,
     network,
+    redacted: redactSelectors,
     errors,
     pass: passed,
     screenshot,

@@ -256,6 +256,8 @@ What to test:
 
 If the project has no mail catcher, use a local SMTP sink or an outbox table. Never send to a real address from an automated test.
 
+For an outgoing webhook, point the app at `scripts/webhook-capture.mjs`, trigger the event, and inspect the captured headers and body. The script redacts `authorization` and `cookie` but keeps signature headers for verification. Send the same event twice and assert idempotency.
+
 ## Choosing probes
 
 Start with the domains the product cannot survive without. Money, permissions, and the main state machine come before search polish. A report that says "all pages render" but never checked a ledger is not a release gate.

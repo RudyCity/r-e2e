@@ -76,6 +76,40 @@ export function createAgent({ bin = "agent-browser", timeout = 60000 } = {}) {
     return JSON.parse(text);
   }
 
+  function evalJs(expression) {
+    const encoded = Buffer.from(expression, "utf8").toString("base64");
+    return must(["eval", "-b", encoded]);
+  }
+
+  /** Cover personal data before a screenshot. The page is not modified on disk. */
+  function redact(selectors) {
+    if (!selectors || selectors.length === 0) return;
+    const css = `${selectors.join(",")}{background:#000 !important;color:transparent !important;border-color:#000 !important;box-shadow:none !important;filter:brightness(0) !important;}`;
+    const expression = `(function () {
+      var style = document.createElement("style");
+      style.id = "r-e2e-redact";
+      style.textContent = ${JSON.stringify(css)};
+      document.head.appendChild(style);
+      return "redacted";
+    })()`;
+    evalJs(expression);
+  }
+
+  function diffScreenshot({ baseline, output, threshold = 0.1, full = false }) {
+    const args = ["diff", "screenshot", "--baseline", baseline];
+    if (output) args.push("--output", output);
+    if (threshold !== undefined) args.push("--threshold", String(threshold));
+    if (full) args.push("--full");
+    const result = run(args);
+    const raw = `${result.out}\n${result.err}`.trim();
+    const match = raw.match(/([0-9]+(?:\.[0-9]+)?)\s*%/);
+    return {
+      match: /Images match/i.test(raw),
+      percent: match ? Number(match[1]) : null,
+      raw,
+    };
+  }
+
   function errors() {
     return run(["errors", "--clear"]).out;
   }
@@ -122,6 +156,17 @@ export function createAgent({ bin = "agent-browser", timeout = 60000 } = {}) {
     run(["network", "requests", "--clear"]);
   }
 
+  function networkRoute(pattern, { body, abort = false } = {}) {
+    const args = ["network", "route", pattern];
+    if (abort) args.push("--abort");
+    else if (body !== undefined) args.push("--body", JSON.stringify(body));
+    must(args);
+  }
+
+  function networkUnroute() {
+    run(["network", "unroute"]);
+  }
+
   function networkRequests() {
     const out = run(["network", "requests", "--json"]).out;
     if (!out) return [];
@@ -143,12 +188,17 @@ export function createAgent({ bin = "agent-browser", timeout = 60000 } = {}) {
     setViewport,
     open,
     evalJson,
+    evalJs,
+    redact,
+    diffScreenshot,
     errors,
     screenshot,
     cookiesClear,
     waitForSelector,
     signIn,
     networkClear,
+    networkRoute,
+    networkUnroute,
     networkRequests,
   };
 }

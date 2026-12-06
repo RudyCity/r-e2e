@@ -86,7 +86,35 @@ The product-specific knowledge lives in one adapter file, `.e2e/PROJECT.md`, so 
       --budgets .e2e/budgets.json
     ```
 
-11. Build the report from the evidence:
+11. Run the extra gates the project needs:
+
+    ```bash
+    # pixel diff against a previous sweep
+    node .agents/skills/r-e2e/scripts/visual-diff.mjs \
+      --base "$E2E_BASE_URL" --routes .e2e/routes.json \
+      --baseline tmp/shots/previous --out tmp/e2e/visual.json --diff-dir tmp/e2e/diffs
+
+    # loading, empty, and error screens through a local proxy
+    node .agents/skills/r-e2e/scripts/state-audit.mjs \
+      --config .e2e/states.json --out tmp/e2e/states.json --sign-in
+
+    # repeat a probe and flag flaky checks
+    node .agents/skills/r-e2e/scripts/stability.mjs --repeat 10 \
+      --evidence "tmp/stability/run-{i}.json" -- node scripts/e2e-edge.ts
+
+    # database and contract checks
+    node .agents/skills/r-e2e/scripts/db-integrity.mjs \
+      --checks .e2e/db-checks.json --out tmp/e2e/db.json
+    node .agents/skills/r-e2e/scripts/openapi-check.mjs \
+      --spec openapi.json --manifest .e2e/shapes.json --shapes tmp/e2e/shapes.json
+
+    # discover routes when the hand-written list is stale
+    node .agents/skills/r-e2e/scripts/crawl.mjs \
+      --base "$E2E_BASE_URL" --start / --max 50 --out .e2e/routes-crawl.json --sign-in \
+      --login-config .e2e/routes.json
+    ```
+
+12. Build the report from the evidence:
 
    ```bash
    node .agents/skills/r-e2e/scripts/build-report.mjs \
@@ -98,7 +126,7 @@ The product-specific knowledge lives in one adapter file, `.e2e/PROJECT.md`, so 
      --out-html docs/e2e-report-01.html
    ```
 
-12. Before publishing a report or a repository, scan the tree and run the helper self-test:
+13. Before publishing a report or a repository, scan the tree and run the helper self-test:
 
    ```bash
    node .agents/skills/r-e2e/scripts/selftest.mjs
@@ -119,16 +147,30 @@ templates/
   PROJECT.md             project adapter to fill
   routes.json            route list for the sweep
   report.md              report skeleton
+  states.json            loading, empty, and error cases
+  shapes.json            response-shape manifest
+  budgets.json           performance thresholds
+  db-checks.json         database integrity checks
 scripts/
   lib/runner.mjs         HTTP client, assertions, polling, retry, GraphQL, benchmark
   lib/agent.mjs          shared agent-browser wrapper
   lib/shape.mjs          response-shape recorder and comparator
+  lib/openapi.mjs        minimal OpenAPI shape validator
+  lib/mock-proxy.mjs     forwarding proxy with empty, slow, and failing rules
+  proxy-server.mjs       child process used by the state audit
   example-matrix.mjs     minimal harness to copy
   sweep.mjs              browser sweep with accessibility, network, and baseline gates
   permission-matrix.mjs  run every route as every role and compare with expectations
   snapshot-shape.mjs     record and compare API response shapes
   compare-runs.mjs       fail on a check, route, or performance regression
   check-budgets.mjs      enforce per-endpoint p95 and max budgets
+  visual-diff.mjs        pixel diff against a previous screenshot set
+  state-audit.mjs        loading, empty, and error states through a local proxy
+  stability.mjs          repeat a command and report flaky checks
+  crawl.mjs              discover same-origin routes
+  db-integrity.mjs       trusted database checks from the adapter
+  openapi-check.mjs      validate shapes against an OpenAPI document
+  webhook-capture.mjs    receive and inspect an outgoing webhook
   build-report.mjs       Markdown and print-ready HTML from evidence
   scan-sensitive.mjs     secret, personal-data, and absolute-path scanner
   selftest.mjs           dependency-free test of the helpers

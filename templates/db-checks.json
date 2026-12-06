@@ -1,0 +1,15 @@
+{
+  "$comment": "Copy to .e2e/db-checks.json and replace the example command. The command comes from your local adapter; review it before running.",
+  "checks": [
+    {
+      "name": "no orphan rows",
+      "command": "sqlite3 data/app.db \"SELECT COUNT(*) FROM children WHERE parent_id NOT IN (SELECT id FROM parents)\"",
+      "equals": 0
+    },
+    {
+      "name": "no negative counters",
+      "command": "sqlite3 data/app.db \"SELECT COUNT(*) FROM stock WHERE quantity < 0\"",
+      "max": 0
+    }
+  ]
+}
