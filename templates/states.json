@@ -1,60 +1,36 @@
 {
-  "$comment": "Copy to .e2e/states.json. The proxy forwards the app and replaces only the matching API response. Use the same role as the screen.",
+  "$comment": "Copy to .e2e/states.json. Each state replaces only the matching API response inside the page through the DevTools Fetch domain; everything else reaches the real server. Use the same role as the screen.",
   "baseUrl": "http://127.0.0.1:3000",
+  "browser": { "timezone": "Asia/Jakarta", "locale": "id-ID" },
   "login": {
     "path": "/login",
     "user": "input[name=username]",
     "pass": "input[type=password]",
+    "submit": "button[type=submit]",
     "settleMs": 2500
   },
   "states": [
     {
       "name": "list-empty",
       "path": "/items",
-      "mock": {
-        "regex": "^/api/items(\\?|$)",
-        "body": {
-          "items": []
-        }
-      },
-      "settleMs": 2000,
-      "expectAny": [
-        "No items",
-        "Nothing here"
-      ]
+      "mock": { "regex": "^/api/items(\\?|$)", "body": { "items": [], "total": 0 } },
+      "settleMs": 1800,
+      "expectAny": ["No items", "Nothing here"]
     },
     {
       "name": "list-error",
       "path": "/items",
-      "mock": {
-        "regex": "^/api/items(\\?|$)",
-        "status": 500,
-        "body": {
-          "error": {
-            "code": "INTERNAL",
-            "message": "Test failure"
-          }
-        }
-      },
-      "settleMs": 4000,
-      "expectAny": [
-        "could not load",
-        "failed to load"
-      ]
+      "mock": { "regex": "^/api/items(\\?|$)", "status": 500, "body": { "error": "boom" } },
+      "settleMs": 3500,
+      "expectAny": ["could not load", "Try again"]
     },
     {
       "name": "list-loading",
       "path": "/items",
-      "mock": {
-        "regex": "^/api/items(\\?|$)",
-        "delayMs": 2500,
-        "body": {
-          "items": []
-        }
-      },
+      "mock": { "regex": "^/api/items(\\?|$)", "delayMs": 2500, "body": { "items": [] } },
       "measureAtMs": 500,
-      "expectSelector": ".r-ui-skeleton",
-      "cleanupMs": 2800
+      "expectSelector": ".skeleton",
+      "cleanupMs": 2600
     }
   ]
 }

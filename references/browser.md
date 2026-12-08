@@ -120,7 +120,7 @@ node scripts/sweep.mjs --base "$BASE_URL" --routes .e2e/routes-touch.json \
   --viewport 390x844 --touch --sign-in
 ```
 
-A control counts as a 44px target when its visible box is large enough, or when an invisible box keeps every sampled point of a 44x44 square around its centre on the control. A keyboard skip link is reported and excluded: it is not a touch target.
+A control counts as a 44px target when its visible box is large enough, or when an invisible box keeps every sampled point of a 44x44 square around its centre on the control. A keyboard skip link is reported and excluded: it is not a touch target. Name such controls once in `touchExclude` in the routes file (or per route) so the verdict does not have to special-case their markup; the sweep scrolls each candidate into view before sampling, because a control below the fold has no viewport box.
 
 ## Permission matrix
 
