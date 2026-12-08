@@ -26,7 +26,7 @@
 //   artifacts    directory whose files are counted in the manifest
 
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 function parseArgs(argv) {
@@ -166,17 +166,22 @@ for (const step of selected) {
   console.log(`\n== ${step.name} == ${step.command}`);
 
   if (step.background) {
-    const log = openLog(logPath);
+    // The server writes a log line per request. A foreground step runs through
+    // spawnSync, which blocks this event loop, so a piped child would stall
+    // once the pipe buffer fills and stop answering. Point the child straight
+    // at the log file: the writes no longer depend on this process running.
+    mkdirSync(dirname(logPath), { recursive: true });
+    writeFileSync(logPath, "");
+    const logFd = openSync(logPath, "a");
     const child = spawn(step.command, {
       shell: true,
       cwd: step.cwd ? resolve(step.cwd) : undefined,
       env: { ...process.env, ...(step.env ?? {}) },
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["ignore", logFd, logFd],
       windowsHide: true,
     });
-    child.stdout.on("data", (chunk) => log(chunk));
-    child.stderr.on("data", (chunk) => log(chunk));
-    const entry = { child, step, log };
+    closeSync(logFd);
+    const entry = { child, step };
     background.add(entry);
     const ready = await waitForReady(step, logPath);
     record.status = ready.ok ? 0 : 1;

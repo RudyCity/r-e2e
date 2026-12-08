@@ -10,6 +10,7 @@
     "settleMs": 900
   },
   "visualMask": ["[data-e2e-volatile]", ".clock"],
+  "touchExclude": ["[data-keyboard-only]", ".skip-link"],
   "denyText": "You do not have access",
   "redact": ["[data-pii]"],
   "login": {

@@ -83,7 +83,15 @@ function networkSummary(requests) {
   return summary;
 }
 
+function measureExpression(marker, excludes) {
+  return MEASURE.replace('"__MARKER__"', JSON.stringify(marker)).replaceAll(
+    "__EXCLUDE__",
+    JSON.stringify(Array.isArray(excludes) ? excludes : []),
+  );
+}
+
 const MEASURE = `JSON.stringify((function () {
+  var exclude = __EXCLUDE__;
   var named = function (element) {
     var name = (element.getAttribute("aria-label") || element.getAttribute("title") || element.getAttribute("alt") || element.innerText || "").trim();
     if (!name && element.labels && element.labels.length) name = "label";
@@ -117,16 +125,26 @@ const MEASURE = `JSON.stringify((function () {
     smallTargetsBlocking: (function () {
       var out = [];
       small.forEach(function (element) {
+        // A control declared as excluded (a skip link, a keyboard-only jump)
+        // is not a touch target. The routes file names it once.
+        if (exclude.some(function (selector) { return element.matches(selector) || element.closest(selector); })) return;
+        // A control below the fold has no viewport box until it is scrolled in,
+        // so sample it at its resting place instead of reporting a false hit.
+        element.scrollIntoView({ block: "center", inline: "center" });
         var rect = element.getBoundingClientRect();
         var cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
         var half = 21;
-        var points = [[cx-half,cy],[cx+half,cy],[cx,cy-half],[cx,cy+half]];
+        var points = [
+          [cx-half,cy],[cx+half,cy],[cx,cy-half],[cx,cy+half],
+          [cx-half,cy-half],[cx+half,cy-half],[cx-half,cy+half],[cx+half,cy+half]
+        ];
         var covered = points.every(function (point) {
           var hit = document.elementFromPoint(point[0], point[1]);
           return hit !== null && (hit === element || element.contains(hit));
         });
         if (!covered) out.push(named(element).slice(0, 60) || "(tanpa label)");
       });
+      window.scrollTo(0, 0);
       return out;
     })()
   };
@@ -198,7 +216,8 @@ async function runCdp() {
       let measure = null;
       try {
         await browser.goto(target, { path: path.split("?")[0], settleMs: Number(config.settleMs ?? browserConfig.settleMs ?? 900) });
-        measure = await browser.evaluateJson(MEASURE.replace('"__MARKER__"', JSON.stringify(marker)));
+        const excludes = [...(config.touchExclude ?? []), ...(route.touchExclude ?? [])];
+        measure = await browser.evaluateJson(measureExpression(marker, excludes));
       } catch (error) {
         measure = null;
         browser.clearBuffers();
@@ -289,7 +308,8 @@ async function runAgent() {
     await agent.sleep(250);
     let measure = null;
     try {
-      measure = agent.evalJson(MEASURE.replace('"__MARKER__"', JSON.stringify(marker)));
+      const excludes = [...(config.touchExclude ?? []), ...(route.touchExclude ?? [])];
+      measure = agent.evalJson(measureExpression(marker, excludes));
     } catch {
       measure = null;
     }
