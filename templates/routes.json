@@ -1,9 +1,15 @@
 {
-  "$comment": "Copy to .e2e/routes.json and replace the example values. Variables in {braces} are substituted from the variables block or from --var name=value.",
+  "$comment": "Copy to .e2e/routes.json and replace the example values. Variables in {braces} are substituted from the variables block or from --var name=value. browser.timezone keeps timestamps stable; visualMask lists live regions the pixel diff must ignore; data-e2e-volatile is always masked.",
   "baseUrl": "http://127.0.0.1:3000",
   "variables": {
     "entityId": "1"
   },
+  "browser": {
+    "timezone": "Asia/Jakarta",
+    "locale": "id-ID",
+    "settleMs": 900
+  },
+  "visualMask": ["[data-e2e-volatile]", ".clock"],
   "denyText": "You do not have access",
   "redact": ["[data-pii]"],
   "login": {

@@ -24,6 +24,10 @@ Do not write a real password, token, or cookie in this file. Write the **name** 
 - Web base URL:
 - Health endpoint:
 - Existing smoke test:
+- Ordered pass config: `.e2e/run.json`
+- Browser engine: Chrome via DevTools protocol (Node 22+); set `CHROME_PATH` when it is not in a standard place
+
+If the dev server binds a single address family, say which (`127.0.0.1` or `::1`); the probes swap `localhost` and `127.0.0.1` once and warn, but a server that answers only one of them is still a flaky test.
 
 ## Dataset
 
@@ -84,20 +88,25 @@ The numbers that must always add up or the permissions that must always hold.
 
 ## Artifacts
 
+- Freeze manifest: `tmp/e2e/freeze.json`
+- Ordered pass manifest: `tmp/e2e/run-manifest.json`
 - Evidence file: `tmp/e2e/hasil.json`
 - Shape manifest: `.e2e/shapes.json`
 - Shape baseline: `tmp/e2e/shapes-baseline.json`
 - Budgets: `.e2e/budgets.json`
+- Growth config: `.e2e/growth.json`
 - State audit: `.e2e/states.json`
+- Accessibility: `tmp/e2e/a11y.json`
 - Database checks: `.e2e/db-checks.json`
 - OpenAPI document: `openapi.json`, when the project publishes one
-- Visual baseline: the screenshot directory of the previous sweep
+- Visual baseline: the screenshot directory of the previous sweep, with its `.r-e2e-visual.json`
 - Permission matrix: `tmp/e2e/permissions.json`
 - Screenshot directory: `tmp/shots`
 - Final gallery: `docs/screenshots/<run>/`
-- Report: `docs/e2e-report-<date>.md`
+- Report: `docs/e2e-report-<date>.md`, `.html`, `.pdf`
 - Report scenario: `.e2e/report.json`
 - Defect ledger: `.e2e/known-issues.md`
+- Scanner allowlist: `.e2e/scan-allow.json`, with a reason per entry
 - Coverage map: `.e2e/coverage.md`
 
 ## Notes

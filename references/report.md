@@ -49,17 +49,19 @@ A high finding is fixed before release. A medium finding is fixed or explicitly 
 
 ## Images
 
-Every image must exist and be reachable from the report file. Before exporting:
+Every image must exist and be reachable from the report file. The builder checks this before writing:
 
-1. extract every image path from the markdown,
-2. check the file exists and is not empty,
-3. check the count against the gallery directory,
-4. count images in the generated HTML,
-5. redact personal data before the file is published.
+1. every referenced image exists and is not empty,
+2. the count matches the gallery directory,
+3. the gallery is not older than the freeze,
+4. the PDF embeds the gallery images, not only the text,
+5. personal data is redacted before the file is published.
 
 ## Building it
 
-`scripts/build-report.mjs` turns the evidence files plus an optional scenario file into the Markdown and the print-ready HTML. The scenario supplies the product, method, scenario table, findings, verification table, and recommendations. Do not retype the measured tables; generate them, then edit the prose around them.
+`scripts/build-report.mjs` turns the evidence files plus an optional scenario file into Markdown, print-ready HTML, and a PDF. The scenario supplies the product, method, scenario table, findings, verification table, and recommendations. Do not retype the measured tables; generate them, then edit the prose around them.
+
+The builder enforces the project's defect ledger when `--ledger` is passed: a finding that is in the report but not the ledger fails, and so does a status that disagrees (the report says fixed, the ledger says open). It embeds the freeze hash when `--freeze` is passed, and it renders the PDF itself with headless Chrome; pass `--pdf` an absolute or project-relative path.
 
 ## Final check
 
@@ -67,8 +69,9 @@ Before delivery, answer:
 
 - Does the summary match the tables?
 - Does every fixed finding have a verification line?
-- Is every open finding also in the project defect ledger?
-- Does every performance number state its dataset?
-- Do the visual, state, stability, database, and OpenAPI gates appear in the final verification table when they ran?
+- Does the builder agree with the project defect ledger?
+- Is the gallery newer than the freeze?
+- Does every performance number state its dataset, and did the growth gate run?
+- Do the visual, state, accessibility, stability, database, and OpenAPI gates appear in the final verification table when they ran?
 - Is every screenshot free of personal data and secrets?
 - Can a second engineer rerun the matrix from the method section without asking a question?

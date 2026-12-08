@@ -29,6 +29,8 @@ function mergeShapes(left, right) {
   return { ...left, ...(right.nullable ? { nullable: true } : {}) };
 }
 
+export { mergeShapes };
+
 export function shapeOf(value) {
   const type = typeOf(value);
   if (type === "null") return { type: "null" };
@@ -43,6 +45,13 @@ export function shapeOf(value) {
     return { type: "object", keys };
   }
   return { type };
+}
+
+/** Merge several responses: a field that is null in any sample becomes nullable. */
+export function shapeOfMany(values) {
+  let shape = null;
+  for (const value of values) shape = mergeShapes(shape, shapeOf(value));
+  return shape ?? { type: "unknown" };
 }
 
 function walk(before, after, path, changes) {

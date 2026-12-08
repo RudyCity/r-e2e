@@ -1,0 +1,9 @@
+{
+  "$comment": "Base and amplified measurement of the same endpoints. Seed a copy with more rows, rerun the benchmark, then point scaled.evidence at it. Without it, growth.mjs projects linearly and labels the row projected.",
+  "budgetP95Ms": 100,
+  "growthRatio": 1.5,
+  "factor": 10,
+  "base": { "label": "current dataset", "evidence": "tmp/e2e/hasil.json" },
+  "scaled": { "label": "amplified dataset", "evidence": "tmp/e2e/hasil-scaled.json" },
+  "endpoints": ["list", "dashboard"]
+}

@@ -1,6 +1,7 @@
 {
-  "$comment": "Copy to .e2e/shapes.json. Credentials are environment variable names, never values.",
+  "$comment": "Copy to .e2e/shapes.json. Credentials are environment variable names, never values. Run with --samples 5 so a field that is sometimes null is recorded as nullable.",
   "baseUrl": "http://127.0.0.1:3000",
+  "samples": 5,
   "login": {
     "path": "/api/auth/login",
     "body": {

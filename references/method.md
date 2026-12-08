@@ -97,7 +97,7 @@ After any copy, query one known row count and compare it with the source. A copy
 - Record median, p95, and max. Keep the raw samples in the evidence file.
 - Compare the same endpoint on the small scenario and the largest realistic dataset. Growth is the finding, not the absolute number.
 - Look for one query per row, a whole-table read into application memory, a correlated subquery over a growing table, or a payload that ships fields the screen does not use.
-- Report a projection at 10x the current data. State the assumption.
+- Measure the amplified dataset when you can, then run `growth.mjs` on both evidence files: the observed ratio is stronger than a projection. Without it, project at 10x and label the row `projected`.
 - Record bundle sizes from the build output and note any lazy chunk that is unusually large.
 
 Default budgets are in `SKILL.md`. The project adapter may tighten them. If a budget is exceeded, report it even when the feature works.
@@ -141,14 +141,14 @@ If the invariant is money, votes, or stock, assert that the sum of the parts equ
 
 ## 9. State audit
 
-A screen that only works with data is not finished. Force each state through a local proxy:
+A screen that only works with data is not finished. Force each state inside the page through the DevTools Fetch domain; no proxy process and no real data are needed:
 
 - empty: a successful response with no rows,
 - loading: a delayed response, checked before it resolves,
 - error: a 4xx, 5xx, or network failure,
 - for each state, assert the visible text or the skeleton selector and the next action.
 
-The proxy forwards the real app and replaces only the matching API response. Run the audit with the same role as the screen. A page that renders a blank list without a heading or a retry is a finding.
+The interception replaces only the matching API response; every other request continues to the real server. Run the audit with the same role as the screen. A page that renders a blank list without a heading or a retry is a finding.
 
 ## 10. Stability
 
@@ -157,6 +157,8 @@ A race that fails once in fifty runs is still a release risk. Repeat a probe and
 - stable pass,
 - stable fail,
 - flaky, meaning it both passed and failed.
+
+A destructive suite needs its dataset rebuilt between repeats: pass `--before "reset command"` (and optionally `--after`). A failing reset hook fails the stability run; a suite that silently keeps state from the previous repeat proves nothing.
 
 One flip is a finding. Keep the evidence per run and the aggregate. Rerun a flaky check with more repeats before deciding whether it is the product or the harness.
 
@@ -193,9 +195,24 @@ A value change is normal; a structure change is a contract change. Snapshot the 
 - nullability,
 - nested objects.
 
-Compare against the previous snapshot. A removed key, a changed type, or a new nullable field is breaking. A new key is an addition and is reported, not failed. Keep the baseline in the repository or as a CI artifact.
+Compare against the previous snapshot. A removed key or a changed type is breaking. A new key is an addition and is reported, not failed. Nullability needs care: one response can hide that a field is sometimes null, so take several samples (`--samples 5`). When the newer snapshot used more samples than the baseline, a newly nullable field is reported as WIDENED, not BREAKING; `--strict-nullable` keeps the old rule. Record the sample count in the snapshot so the next run can tell the difference between a contract change and a better sample.
 
 This catches the failure that a value assertion misses: the API returns 200, the screen still renders, and a field the client reads is gone.
+
+## 13b. Freeze and provenance
+
+Before the first command, hash the tree:
+
+```bash
+node scripts/freeze.mjs --root . --config .e2e/freeze.json --out tmp/e2e/freeze.json
+```
+
+The manifest records a sha256 per source file, one tree hash, and the git HEAD when there is a checkout. Two uses:
+
+- After the run, compare the current tree with the manifest. A different hash means the evidence was captured while the tree moved, which invalidates the run.
+- Check the gallery against the manifest: a screenshot older than the freeze does not describe the frozen tree. The report builder refuses that gallery unless the adapter says otherwise.
+
+Data, build output, reports, and screenshots are excluded from the hash; they change during a run by design.
 
 ## 14. Permission matrix
 

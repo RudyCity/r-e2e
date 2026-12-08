@@ -1,15 +1,16 @@
 #!/usr/bin/env node
-// Self-test for the r-e2e helpers. Runs with Node 20 and no dependencies, so CI
+// Self-test for the r-e2e helpers. Runs with Node 22 and no dependencies, so CI
 // can prove the runner, the comparison, the report builder, and the scanner
 // before they are used against a real product.
 
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { at, createClient, createSuite, graphql, retry, until } from "./lib/runner.mjs";
-import { compareShapes, isBreaking, shapeOf } from "./lib/shape.mjs";
+import { compareShapes, isBreaking, shapeOf, shapeOfMany } from "./lib/shape.mjs";
+import { changedTiles, decodePng, diffPng, encodePng } from "./lib/png.mjs";
 import { validateShape } from "./lib/openapi.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -202,6 +203,45 @@ try {
   const changes = compareShapes(oldShape, newShape);
   check("shape comparison finds a type change", changes.some((change) => change.path === "item.id" && change.kind === "type" && isBreaking(change)));
   check("shape comparison reports an addition as non-breaking", changes.some((change) => change.path === "item.extra" && !isBreaking(change)));
+  const mergedShape = shapeOfMany([{ id: 1, winner: 2 }, { id: 2, winner: null }]);
+  check("multi-sample shape marks a null sample as nullable", mergedShape.keys.winner.nullable === true && mergedShape.keys.id.type === "number", mergedShape);
+
+  // ---------------------------------------------------------------- png
+  const width = 4;
+  const height = 3;
+  const pixels = Buffer.alloc(width * height * 4);
+  for (let index = 0; index < width * height; index += 1) {
+    pixels[index * 4] = 255;
+    pixels[index * 4 + 1] = 0;
+    pixels[index * 4 + 2] = 0;
+    pixels[index * 4 + 3] = 255;
+  }
+  const encoded = encodePng({ width, height, data: pixels });
+  const decoded = decodePng(encoded);
+  check("png round-trips through encode and decode", decoded.width === width && decoded.height === height && decoded.data.equals(pixels));
+  const sameDiff = diffPng(decoded, decoded, {});
+  check("png diff of identical images is zero", sameDiff.percent === 0, sameDiff.percent);
+  const altered = Buffer.from(pixels);
+  altered[0] = 0;
+  altered[1] = 255;
+  const changedDiff = diffPng(decoded, { width, height, data: altered }, {});
+  check("png diff counts a changed pixel", changedDiff.changed === 1, changedDiff.changed);
+  const maskedDiff = diffPng(decoded, { width, height, data: altered }, { maskRects: [{ x: 0, y: 0, w: 1, h: 1 }] });
+  check("png diff ignores a masked rectangle", maskedDiff.changed === 0 && maskedDiff.total === width * height - 1, maskedDiff);
+
+  const movingA = encodePng({ width: 80, height: 40, data: Buffer.alloc(80 * 40 * 4, 255) });
+  const movingData = Buffer.alloc(80 * 40 * 4, 255);
+  for (let y = 0; y < 5; y += 1) {
+    for (let x = 0; x < 5; x += 1) {
+      const offset = (y * 80 + x) * 4;
+      movingData[offset] = 0;
+      movingData[offset + 1] = 0;
+      movingData[offset + 2] = 0;
+    }
+  }
+  const movingB = encodePng({ width: 80, height: 40, data: movingData });
+  const tiles = changedTiles(decodePng(movingA), decodePng(movingB), { tolerance: 12, tile: 20 });
+  check("auto-mask tiles cover only the moving corner", tiles.length === 1 && tiles[0].x === 0 && tiles[0].y === 0, tiles);
 
   const manifest = {
     baseUrl,
@@ -306,6 +346,81 @@ try {
     join(work, "stability", "run-{i}.json"),
   ]);
   check("stability detects a flaky check", flakyRun.status === 1 && flakyRun.out.includes("FLAKY"), flakyRun.out.slice(0, 300));
+
+  const hookScript = join(work, "hook.mjs");
+  writeFileSync(hookScript, `import { appendFileSync } from "node:fs"; appendFileSync(process.argv[2], process.env.E2E_RUN_INDEX + "\\n");`);
+  const exitScript = join(work, "exit.mjs");
+  writeFileSync(exitScript, `process.exit(Number(process.argv[2] ?? 0));`);
+  const stableScript = join(work, "stable.mjs");
+  writeFileSync(stableScript, `process.exit(0);`);
+  const hookLog = join(work, "hooks.txt");
+  const hooked = node([
+    join(here, "stability.mjs"),
+    "--repeat",
+    "3",
+    "--before",
+    `"${process.execPath}" "${hookScript}" "${hookLog}"`,
+    "--out",
+    join(work, "stability-hooks.json"),
+    "--",
+    process.execPath,
+    stableScript,
+  ]);
+  const hookLines = existsSync(hookLog) ? readFileSync(hookLog, "utf8").trim().split(/\r?\n/).filter(Boolean) : [];
+  check("stability runs the before hook for every repeat", hooked.status === 0 && hookLines.length === 3, { status: hooked.status, hookLines });
+  const badHook = node([
+    join(here, "stability.mjs"),
+    "--repeat",
+    "1",
+    "--before",
+    `"${process.execPath}" "${join(work, "exit.mjs")}" 2`,
+    "--out",
+    join(work, "stability-badhook.json"),
+    "--",
+    process.execPath,
+    stableScript,
+  ]);
+  check("stability fails when a reset hook fails", badHook.status === 1, badHook.out.slice(0, 200));
+
+  // ---------------------------------------------------------------- run
+  const evidenceScript = join(work, "make-evidence.mjs");
+  writeFileSync(
+    evidenceScript,
+    `import { writeFileSync } from "node:fs"; writeFileSync(process.argv[2], JSON.stringify({ totals: { checks: 2, failed: Number(process.argv[3]) } }));`,
+  );
+  writeFileSync(
+    join(work, "run-fail.json"),
+    JSON.stringify({
+      steps: [
+        { name: "good", command: `"${process.execPath}" "${evidenceScript}" "${join(work, "run-evidence.json")}" 0`, evidence: join(work, "run-evidence.json"), expect: { "totals.failed": 0 } },
+        { name: "bad", command: `"${process.execPath}" "${evidenceScript}" "${join(work, "run-evidence.json")}" 1`, evidence: join(work, "run-evidence.json"), expect: { "totals.failed": 0 } },
+        { name: "never", command: `"${process.execPath}" "${join(work, "exit.mjs")}" 0` },
+      ],
+    }),
+  );
+  const runFail = node([join(here, "run.mjs"), "--config", join(work, "run-fail.json"), "--out", join(work, "run-manifest.json")]);
+  check("run fails on an evidence expectation", runFail.status === 1 && runFail.out.includes("totals.failed"), runFail.out.slice(-300));
+  const runManifest = JSON.parse(readFileSync(join(work, "run-manifest.json"), "utf8"));
+  check("run records the manifest and stops early", runManifest.steps.length === 2 && runManifest.steps[1].problems.length > 0, runManifest.steps.map((step) => step.name));
+
+  writeFileSync(
+    join(work, "run-allow.json"),
+    JSON.stringify({
+      steps: [
+        { name: "optional", command: `"${process.execPath}" "${join(work, "exit.mjs")}" 3`, allowFailure: true },
+        { name: "after", command: `"${process.execPath}" "${join(work, "exit.mjs")}" 0` },
+      ],
+    }),
+  );
+  const runAllow = node([join(here, "run.mjs"), "--config", join(work, "run-allow.json"), "--out", join(work, "run-allow-manifest.json")]);
+  check("run continues past an allowFailure step", runAllow.status === 0, runAllow.out.slice(-200));
+
+  // ------------------------------------------------------------- canary
+  const canaryPath = join(here, "..", "fixtures", "canary", "check.mjs");
+  if (existsSync(canaryPath)) {
+    const canary = await nodeAsync([canaryPath]);
+    check("canary fixtures prove every gate catches its defect", canary.status === 0 && canary.out.includes("0 failed"), canary.out.slice(-500));
+  }
 
   // --------------------------------------------------------- db integrity
   writeFileSync(

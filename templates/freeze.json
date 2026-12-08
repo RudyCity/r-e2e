@@ -1,0 +1,5 @@
+{
+  "$comment": "What the evidence must cover. Data, reports, screenshots, and build output are excluded because they change during a run.",
+  "include": ["."],
+  "exclude": [".git", "node_modules", "dist", "build", "tmp", "data", "docs/screenshots"]
+}

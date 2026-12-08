@@ -1,0 +1,15 @@
+{
+  "$comment": "Legitimate literals that must stay visible. Every rule needs a reason; a rule without one is ignored, so this file cannot grow silently.",
+  "allow": [
+    {
+      "file": "scripts/seed.ts",
+      "pattern": "literal secret assignment",
+      "reason": "The seeder must create the documented demo accounts; the value is public in README.md."
+    },
+    {
+      "file": "scripts/fixture-data.ts",
+      "pattern": "literal secret assignment",
+      "reason": "The fixture builds throwaway users on a disposable copy."
+    }
+  ]
+}

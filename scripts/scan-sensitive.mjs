@@ -4,13 +4,26 @@
 //
 //   node scripts/scan-sensitive.mjs .
 //   node scripts/scan-sensitive.mjs . --patterns .e2e/redaction.txt
+//   node scripts/scan-sensitive.mjs . --allow .e2e/scan-allow.json
 //   node scripts/scan-sensitive.mjs . --json tmp/scan.json
 //
 // The scanner prints a masked match, never the whole value. A secret finding
 // exits 1. Email and absolute-path findings are warnings and exit 0 unless
 // --strict is passed.
+//
+// Some literals are legitimate and must stay visible (a seeder sets the initial
+// password; a test fixture needs a known token). Exempt them with a reason:
+//
+//   { "allow": [
+//     { "file": "scripts/seed.ts", "pattern": "literal secret assignment",
+//       "reason": "the seeder creates the documented demo accounts" }
+//   ] }
+//
+// An allowed finding is printed as ALLOW, reported in the JSON, and does not
+// fail the run. A rule without a reason is ignored, so the exemption list
+// cannot grow silently.
 
-import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { extname, join } from "node:path";
 
 const LIMIT_BYTES = 1024 * 1024;
@@ -39,19 +52,52 @@ const patterns = [
 ];
 
 function parseArgs(argv) {
-  const args = { root: ".", patterns: "", json: "", strict: false, includeTmp: false };
+  const args = { root: ".", patterns: "", json: "", strict: false, includeTmp: false, allow: "", showAllowed: false };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "--patterns") args.patterns = argv[++index];
+    else if (arg === "--allow") args.allow = argv[++index];
     else if (arg === "--json") args.json = argv[++index];
     else if (arg === "--strict") args.strict = true;
+    else if (arg === "--show-allowed") args.showAllowed = true;
     else if (arg === "--include-tmp") args.includeTmp = true;
     else if (arg === "--help" || arg === "-h") {
-      console.log("usage: node scripts/scan-sensitive.mjs [dir] [--patterns file] [--json file] [--strict] [--include-tmp]");
+      console.log("usage: node scripts/scan-sensitive.mjs [dir] [--patterns file] [--allow .e2e/scan-allow.json] [--json file] [--strict] [--show-allowed] [--include-tmp]");
       process.exit(0);
     } else if (!arg.startsWith("-")) args.root = arg;
   }
+  if (!args.allow && existsSync(join(args.root, ".e2e", "scan-allow.json"))) args.allow = join(args.root, ".e2e", "scan-allow.json");
   return args;
+}
+
+function loadAllowlist(path) {
+  if (!path || !existsSync(path)) return [];
+  try {
+    const parsed = JSON.parse(readFileSync(path, "utf8"));
+    return (parsed.allow ?? []).filter((rule) => rule && typeof rule.file === "string" && typeof rule.reason === "string" && rule.reason.trim().length > 0);
+  } catch (error) {
+    console.error(`allowlist unreadable (${path}): ${error.message}`);
+    return [];
+  }
+}
+
+function fileMatches(ruleFile, file) {
+  const normalized = file.replaceAll("\\", "/");
+  const wanted = String(ruleFile).replaceAll("\\", "/");
+  if (wanted.includes("*")) {
+    const source = wanted.split("*").map((part) => part.replace(/[.+^${}()|[\]\\]/g, "\\$&")).join(".*");
+    return new RegExp(`(^|/)${source}$`).test(normalized);
+  }
+  return normalized === wanted || normalized.endsWith(`/${wanted}`) || normalized.endsWith(wanted);
+}
+
+function allowanceFor(rules, finding) {
+  return rules.find(
+    (rule) =>
+      fileMatches(rule.file, finding.file) &&
+      (!rule.pattern || rule.pattern === finding.name) &&
+      (rule.line === undefined || Number(rule.line) === finding.line),
+  );
 }
 
 function mask(value) {
@@ -125,16 +171,49 @@ for (const file of files) {
   }
 }
 
-const errors = findings.filter((row) => row.severity === "error");
-const warnings = findings.filter((row) => row.severity === "warn");
+const allowRules = loadAllowlist(args.allow);
+const allowed = [];
+const active = [];
+for (const finding of findings) {
+  const rule = allowanceFor(allowRules, finding);
+  if (rule) allowed.push({ ...finding, reason: rule.reason });
+  else active.push(finding);
+}
 
-for (const row of findings) {
+const errors = active.filter((row) => row.severity === "error");
+const warnings = active.filter((row) => row.severity === "warn");
+const allowedErrors = allowed.filter((row) => row.severity === "error");
+
+for (const row of active) {
   console.log(`${row.severity === "error" ? "ERROR" : "WARN "}  ${row.file}:${row.line}  ${row.name}: ${row.match}`);
 }
+if (args.showAllowed) {
+  for (const row of allowed) {
+    console.log(`ALLOW  ${row.file}:${row.line}  ${row.name}: ${row.match}  (${row.reason})`);
+  }
+}
 
-console.log(`\nscanned ${files.length} files, ${errors.length} errors, ${warnings.length} warnings`);
+console.log(`\nscanned ${files.length} files, ${errors.length} errors, ${warnings.length} warnings, ${allowed.length} allowed`);
+if (args.allow) console.log(`allowlist: ${args.allow} (${allowRules.length} rules)`);
 if (args.json) {
-  writeFileSync(args.json, JSON.stringify({ generatedAt: new Date().toISOString(), root: args.root, files: files.length, errors, warnings }, null, 2));
+  writeFileSync(
+    args.json,
+    JSON.stringify(
+      {
+        generatedAt: new Date().toISOString(),
+        root: args.root,
+        files: files.length,
+        errors,
+        warnings,
+        allowed,
+        allowlist: args.allow || null,
+      },
+      null,
+      2,
+    ),
+  );
   console.log(`json: ${args.json}`);
 }
+if (allowedErrors.length > 0) console.log(`${allowedErrors.length} error-level finding(s) exempted by the allowlist`);
 if (errors.length > 0 || (args.strict && warnings.length > 0)) process.exit(1);
+

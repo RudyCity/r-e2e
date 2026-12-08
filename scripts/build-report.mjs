@@ -5,16 +5,30 @@
 //     --evidence tmp/e2e/hasil.json \
 //     --sweep tmp/shots/sweep.json \
 //     --scenario .e2e/report.json \
+//     --ledger .e2e/known-issues.md \
+//     --freeze tmp/e2e/freeze.json \
 //     --screenshots docs/screenshots/2026-01-01 \
 //     --out-md docs/e2e-report-2026-01-01.md \
-//     --out-html docs/e2e-report-2026-01-01.html
+//     --out-html docs/e2e-report-2026-01-01.html \
+//     --pdf docs/e2e-report-2026-01-01.pdf
 //
 // The scenario file is optional but makes the report useful: product, method,
 // scenario, findings, verification, and recommendations. Without it the report
 // still contains the measured tables and the screenshot gallery.
+//
+// Gates before the report ships:
+//   --ledger   every finding in the report exists in the defect ledger with the
+//              same status (fixed/open). A mismatch exits 1.
+//   --freeze   the manifest is embedded in the report; screenshots older than
+//              the freeze are reported as stale.
+//   --pdf      render the HTML to PDF with headless Chrome and check the page
+//              count and the embedded images.
+//   images     every referenced image must exist and be non-empty, or the
+//              report exits 1.
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, extname, join, relative } from "node:path";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, extname, join, relative, resolve } from "node:path";
+import { spawn } from "node:child_process";
 
 function parseArgs(argv) {
   const args = {
@@ -22,10 +36,14 @@ function parseArgs(argv) {
     sweep: "",
     scenario: "",
     screenshots: "",
+    ledger: "",
+    freeze: "",
+    pdf: "",
     outMd: "tmp/e2e/report.md",
     outHtml: "tmp/e2e/report.html",
     title: "",
     date: new Date().toISOString().slice(0, 10),
+    allowStaleShots: false,
   };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -33,12 +51,18 @@ function parseArgs(argv) {
     else if (arg === "--sweep") args.sweep = argv[++index];
     else if (arg === "--scenario") args.scenario = argv[++index];
     else if (arg === "--screenshots") args.screenshots = argv[++index];
+    else if (arg === "--ledger") args.ledger = argv[++index];
+    else if (arg === "--freeze") args.freeze = argv[++index];
+    else if (arg === "--pdf") args.pdf = argv[++index];
     else if (arg === "--out-md") args.outMd = argv[++index];
     else if (arg === "--out-html") args.outHtml = argv[++index];
     else if (arg === "--title") args.title = argv[++index];
     else if (arg === "--date") args.date = argv[++index];
+    else if (arg === "--allow-stale-shots") args.allowStaleShots = true;
     else if (arg === "--help" || arg === "-h") {
-      console.log("usage: node scripts/build-report.mjs --evidence file [--sweep file] [--scenario file] [--screenshots dir] [--out-md file] [--out-html file] [--title text] [--date YYYY-MM-DD]");
+      console.log(
+        "usage: node scripts/build-report.mjs --evidence file [--sweep file] [--scenario file] [--ledger file] [--freeze file] [--screenshots dir] [--out-md file] [--out-html file] [--pdf file] [--title text] [--date YYYY-MM-DD] [--allow-stale-shots]",
+      );
       process.exit(0);
     }
   }
@@ -46,13 +70,53 @@ function parseArgs(argv) {
   return args;
 }
 
+function readLedger(path) {
+  const rows = new Map();
+  let section = "";
+  for (const line of readFileSync(path, "utf8").split(/\r?\n/)) {
+    if (/^##\s+/.test(line)) {
+      section = line.replace(/^##\s+/, "").toLowerCase();
+      continue;
+    }
+    if (!line.trim().startsWith("|")) continue;
+    const cells = line.split("|").map((cell) => cell.trim());
+    const id = cells[1] ?? "";
+    if (!/^[A-Z]+-\d+$/.test(id)) continue;
+    const openSection = /open|terbuka/.test(section);
+    const fixedSection = /fixed|perbaiki|harness|perubahan/.test(section);
+    if (!openSection && !fixedSection) continue;
+    rows.set(id, { status: openSection ? "open" : "fixed", section });
+  }
+  return rows;
+}
+
+function normalizedStatus(status) {
+  if (/fix|selesai|done|perbaiki/i.test(status)) return "fixed";
+  if (/open|terbuka/i.test(status)) return "open";
+  return String(status ?? "").toLowerCase();
+}
+
+function chromeBinary() {
+  const candidates = [
+    process.env.CHROME_PATH ?? "",
+    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/usr/bin/google-chrome",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+  ];
+  return candidates.find((candidate) => candidate && existsSync(candidate)) ?? "";
+}
+
+
 function readJson(path, required = true) {
   if (!path) return null;
   if (!existsSync(path)) {
     if (required) throw new Error(`file not found: ${path}`);
     return null;
   }
-  return JSON.parse(readFileSync(path, "utf8"));
+  return JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, ""));
 }
 
 function esc(value) {
@@ -303,10 +367,96 @@ ${model.notes ? `<h2>Notes</h2><p>${esc(model.notes)}</p>` : ""}
 </main></body></html>`;
 }
 
+const problems = [];
+
+for (const image of images) {
+  if (!existsSync(image.path) || statSync(image.path).size === 0) problems.push(`screenshot missing or empty: ${image.path}`);
+}
+
+if (args.ledger) {
+  if (!existsSync(args.ledger)) {
+    problems.push(`ledger not found: ${args.ledger}`);
+  } else {
+    const ledger = readLedger(args.ledger);
+    for (const finding of model.findings) {
+      const entry = ledger.get(finding.id);
+      if (!entry) {
+        problems.push(`finding ${finding.id} is in the report but not in the ledger`);
+        continue;
+      }
+      const reportStatus = normalizedStatus(finding.status);
+      if (entry.status !== reportStatus) {
+        problems.push(`finding ${finding.id} says ${finding.status} in the report but is ${entry.status} in the ledger`);
+      }
+    }
+    console.log(`ledger: ${ledger.size} entries, ${model.findings.length} report findings checked`);
+  }
+}
+
+let freezeInfo = null;
+if (args.freeze) {
+  if (!existsSync(args.freeze)) {
+    problems.push(`freeze manifest not found: ${args.freeze}`);
+  } else {
+    freezeInfo = JSON.parse(readFileSync(args.freeze, "utf8"));
+    model.meta.push([
+      "Freeze",
+      `${String(freezeInfo.treeHash ?? "").slice(0, 16)} (${freezeInfo.fileCount} files${freezeInfo.gitHead ? `, ${String(freezeInfo.gitHead).slice(0, 8)}` : ""})`,
+    ]);
+    if (args.screenshots) {
+      const frozenAt = Date.parse(freezeInfo.generatedAt);
+      const stale = images.filter((image) => statSync(image.path).mtimeMs < frozenAt);
+      if (stale.length > 0) {
+        const text = `${stale.length} screenshot(s) older than the freeze; the gallery does not describe the frozen tree`;
+        if (args.allowStaleShots) console.log(`WARN  ${text}`);
+        else problems.push(text);
+      }
+    }
+  }
+}
+
 mkdirSync(dirname(args.outMd), { recursive: true });
 mkdirSync(dirname(args.outHtml), { recursive: true });
 writeFileSync(args.outMd, renderMarkdown());
 writeFileSync(args.outHtml, renderHtml());
+
+if (args.pdf) {
+  const chrome = chromeBinary();
+  if (!chrome) {
+    problems.push("--pdf was requested but Chrome was not found; set CHROME_PATH");
+  } else {
+    const pdfPath = resolve(args.pdf);
+    mkdirSync(dirname(pdfPath), { recursive: true });
+    rmSync(pdfPath, { force: true });
+    const htmlUrl = `file:///${join(process.cwd(), args.outHtml).replaceAll("\\", "/")}`;
+    const child = spawn(
+      chrome,
+      ["--headless=new", "--disable-gpu", "--no-first-run", "--no-pdf-header-footer", "--allow-file-access-from-files", `--print-to-pdf=${pdfPath}`, htmlUrl],
+      { stdio: "ignore", windowsHide: true },
+    );
+    const deadline = Date.now() + 45000;
+    let size = 0;
+    while (Date.now() < deadline) {
+      await new Promise((done) => setTimeout(done, 300));
+      if (!existsSync(pdfPath)) continue;
+      size = statSync(pdfPath).size;
+      if (size > 20000) break;
+    }
+    try {
+      child.kill();
+    } catch {
+      // already exited
+    }
+    if (size <= 20000) {
+      problems.push(`PDF was not rendered (size ${size} bytes): ${pdfPath}`);
+    } else {
+      const bytes = readFileSync(pdfPath).toString("latin1");
+      const embedded = (bytes.match(/\/Subtype\s*\/Image/g) ?? []).length;
+      console.log(`pdf: ${pdfPath} (${size} bytes, ${embedded} embedded image(s))`);
+      if (images.length > 0 && embedded === 0) problems.push("PDF has screenshots in the gallery but none embedded");
+    }
+  }
+}
 
 console.log(`checks: ${evidence.totals?.passed ?? 0}/${evidence.totals?.checks ?? 0}`);
 if (sweep) console.log(`routes: ${sweep.totals?.passed ?? 0}/${sweep.totals?.routes ?? 0}`);
@@ -314,3 +464,7 @@ console.log(`screenshots: ${images.length}`);
 console.log(`markdown: ${args.outMd}`);
 console.log(`html: ${args.outHtml}`);
 if (images.length === 0) console.log("WARN  no screenshots found; the gallery is empty");
+if (freezeInfo) console.log(`freeze: ${String(freezeInfo.treeHash ?? "").slice(0, 16)} (${freezeInfo.fileCount} files)`);
+for (const problem of problems) console.log(`PROBLEM  ${problem}`);
+if (problems.length > 0) process.exit(1);
+

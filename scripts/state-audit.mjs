@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// State audit: force empty, slow, and failing API responses through a local
-// proxy, then prove the screen shows a loading, empty, or error state.
+// State audit: force empty, slow, and failing API responses inside the page
+// through the DevTools Fetch domain, then prove the screen shows the loading,
+// empty, or error state. No proxy process and no real data are needed.
 //
 //   node scripts/state-audit.mjs --config .e2e/states.json --out tmp/e2e/states.json --sign-in
 //
@@ -22,11 +23,8 @@
 //   }
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { spawn } from "node:child_process";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { createInterface } from "node:readline";
-import { createAgent } from "./lib/agent.mjs";
+import { dirname, join, resolve } from "node:path";
+import { launchBrowser, resolveBase } from "./lib/browser.mjs";
 
 function parseArgs(argv) {
   const args = {
@@ -35,7 +33,7 @@ function parseArgs(argv) {
     out: "tmp/e2e/states.json",
     shots: "",
     signIn: false,
-    bin: "agent-browser",
+    viewport: "",
     timeout: 60000,
   };
   for (let index = 0; index < argv.length; index += 1) {
@@ -45,11 +43,11 @@ function parseArgs(argv) {
     else if (arg === "--base") args.base = next();
     else if (arg === "--out") args.out = next();
     else if (arg === "--shots") args.shots = next();
-    else if (arg === "--bin") args.bin = next();
+    else if (arg === "--viewport") args.viewport = next();
     else if (arg === "--timeout") args.timeout = Number(next());
     else if (arg === "--sign-in") args.signIn = true;
     else if (arg === "--help" || arg === "-h") {
-      console.log("usage: node scripts/state-audit.mjs --config file [--base URL] [--out file] [--shots dir] [--sign-in]");
+      console.log("usage: node scripts/state-audit.mjs --config file [--base URL] [--out file] [--shots dir] [--sign-in] [--viewport 1440x900]");
       process.exit(0);
     }
   }
@@ -58,84 +56,75 @@ function parseArgs(argv) {
 
 const args = parseArgs(process.argv.slice(2));
 const config = JSON.parse(readFileSync(args.config, "utf8"));
-const target = (args.base || config.baseUrl || "").replace(/\/+$/, "");
-if (!target) throw new Error("set --base or baseUrl in the config");
-if (args.shots) mkdirSync(args.shots, { recursive: true });
+const browserConfig = config.browser ?? {};
+const rawBase = (args.base || config.baseUrl || "").replace(/\/+$/, "");
+if (!rawBase) throw new Error("set --base or baseUrl in the config");
+const base = await resolveBase(rawBase);
+const viewport = args.viewport || browserConfig.viewport || "1440x900";
+const [width, height] = viewport.split("x").map(Number);
+if (args.shots) mkdirSync(resolve(args.shots), { recursive: true });
+mkdirSync(dirname(resolve(args.out)), { recursive: true });
 
-const here = dirname(fileURLToPath(import.meta.url));
-const proxyChild = spawn(process.execPath, [join(here, "proxy-server.mjs"), "--target", target], {
-  stdio: ["ignore", "pipe", "inherit"],
-});
-const base = await new Promise((resolve, reject) => {
-  const timer = setTimeout(() => reject(new Error("proxy did not start")), 10000);
-  const lines = createInterface({ input: proxyChild.stdout });
-  lines.on("line", (line) => {
-    if (line.startsWith("READY ")) {
-      clearTimeout(timer);
-      resolve(line.slice("READY ".length).trim());
-    }
-  });
-  proxyChild.on("error", reject);
-});
-
-async function setRules(rules) {
-  const response = await fetch(`${base}/__r-e2e/rules`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ rules }),
-  });
-  if (!response.ok) throw new Error(`proxy rejected the rules: ${response.status}`);
-}
-
-const agent = createAgent({ bin: args.bin, timeout: args.timeout });
-agent.prime();
-
+const browser = await launchBrowser({ width, height });
+const results = [];
 try {
+  await browser.emulate({
+    width,
+    height,
+    timezone: browserConfig.timezone || "",
+    locale: browserConfig.locale || "",
+    colorScheme: browserConfig.colorScheme || "",
+    fixedTimeMs: Number(browserConfig.fixedTime ?? 0),
+  });
+
   if (args.signIn) {
-    await agent.signIn({
+    await browser.signIn({
       baseUrl: base,
       path: config.login?.path ?? "/login",
       userSelector: config.login?.user ?? "input[name=username]",
       passSelector: config.login?.pass ?? "input[type=password]",
+      submitSelector: config.login?.submit ?? "button[type=submit]",
       userValue: process.env.E2E_USER,
       passValue: process.env.E2E_PASS,
       settleMs: Number(config.login?.settleMs ?? 2500),
     });
   }
 
-  const results = [];
   for (const state of config.states ?? []) {
-    await setRules(state.mock ? [state.mock] : []);
-    agent.open(`${base}${state.path}`);
-
-    const wait = Number(state.measureAtMs ?? state.settleMs ?? 1800);
-    await agent.sleep(wait);
-    if (!state.measureAtMs) agent.run(["wait", "--load", "networkidle"]);
-
-    const expected = (state.expectAny ?? [state.expect ?? ""]).filter(Boolean);
-    const selector = state.expectSelector ?? "";
-    const expression = `JSON.stringify({
-      path: location.pathname,
-      text: (document.body.innerText || "").slice(0, 4000),
-      selector: ${JSON.stringify(selector)} ? Boolean(document.querySelector(${JSON.stringify(selector)})) : false
-    })`;
+    await browser.intercept(state.mock ? [state.mock] : []);
     let measure = null;
     try {
-      measure = agent.evalJson(expression);
-    } catch {
+      await browser.goto(`${base}${state.path}`, {
+        path: state.path.split("?")[0],
+        settleMs: 0,
+        pathTimeoutMs: 6000,
+      });
+      const wait = Number(state.measureAtMs ?? state.settleMs ?? 1800);
+      await new Promise((done) => setTimeout(done, wait));
+      measure = await browser.evaluateJson(`JSON.stringify({
+        path: location.pathname,
+        text: (document.body.innerText || "").slice(0, 4000),
+        selector: Boolean(document.querySelector(${JSON.stringify(state.expectSelector ?? "__none__")}))
+      })`);
+    } catch (error) {
       measure = null;
+      console.log(`WARN  ${state.name}: ${error.message}`);
     }
+
+    const expected = (state.expectAny ?? (state.expect ? [state.expect] : [])).filter(Boolean);
+    const selector = state.expectSelector ?? "";
     const text = String(measure?.text ?? "");
     const textFound = expected.some((value) => text.toLowerCase().includes(String(value).toLowerCase()));
     const selectorFound = Boolean(selector) && measure?.selector === true;
     const found = selector ? selectorFound : textFound;
-    const loginRedirect = String(measure?.path ?? "").startsWith(config.login?.path ?? "/login");
+    const loginRedirect = String(measure?.path ?? "").startsWith((config.login?.path ?? "/login").split("?")[0]);
     const pass = Boolean(measure) && !loginRedirect && expected.length + (selector ? 1 : 0) > 0 && found;
 
-    const screenshot = args.shots ? join(args.shots, `${state.name}.png`) : null;
-    if (screenshot) {
-      if (state.redact?.length) agent.redact(state.redact);
-      agent.screenshot(screenshot);
+    let screenshot = null;
+    if (args.shots) {
+      screenshot = resolve(join(args.shots, `${state.name}.png`));
+      if (state.redact?.length) await browser.redact(state.redact);
+      await browser.screenshot(screenshot).catch(() => undefined);
     }
     results.push({
       name: state.name,
@@ -152,22 +141,24 @@ try {
       `${pass ? "PASS" : "FAIL"}  ${state.name}  ${selector ? `selector ${selector}` : `expected one of ${JSON.stringify(expected)}`}  final=${measure?.path ?? "?"}`,
     );
 
-    await setRules([]);
-    await agent.sleep(Number(state.cleanupMs ?? 300));
+    await browser.clearInterception();
+    await new Promise((done) => setTimeout(done, Number(state.cleanupMs ?? 300)));
+    await browser.goto(`${base}${state.path}`, { path: state.path.split("?")[0], settleMs: 300, pathTimeoutMs: 4000 }).catch(() => undefined);
   }
 
   const failed = results.filter((row) => !row.pass);
   const payload = {
     generatedAt: new Date().toISOString(),
-    target,
+    target: base,
+    engine: "cdp",
+    viewport,
     totals: { states: results.length, passed: results.length - failed.length, failed: failed.length },
     states: results,
   };
-  mkdirSync(dirname(args.out), { recursive: true });
-  writeFileSync(args.out, JSON.stringify(payload, null, 2));
+  writeFileSync(resolve(args.out), JSON.stringify(payload, null, 2));
   console.log(`\n${payload.totals.passed}/${payload.totals.states} states passed`);
   console.log(`evidence: ${args.out}`);
   if (failed.length > 0) process.exitCode = 1;
 } finally {
-  proxyChild.kill("SIGTERM");
+  await browser.close();
 }

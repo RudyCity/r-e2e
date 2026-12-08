@@ -2,115 +2,93 @@
 
 The browser pass proves what the API cannot: a real user can see the state, reach every control, and read the result at desktop and phone widths.
 
-## Tools
+## The engine
 
-- `agent-browser` for navigation, snapshots, evaluation, and screenshots.
-- `scripts/sweep.mjs` for a config-driven route sweep.
-- A local HTTP server for the app. Record its exact URL in the project adapter.
+`scripts/lib/browser.mjs` launches the installed Chrome and drives one page target over the DevTools protocol. It needs Node 22 or newer and Chrome (set `CHROME_PATH` when it is not in a standard location). There is no browser daemon to lose its target between commands, and every probe owns its browser from start to finish.
 
-Start from a clean browser context. A stale daemon or a stale tab can show a previous build.
+```js
+import { launchBrowser, resolveBase } from "./lib/browser.mjs";
 
-```bash
-agent-browser close
-agent-browser set viewport 1440 900
-agent-browser open "$BASE_URL"
-agent-browser wait --load networkidle
+const base = await resolveBase("http://localhost:3000"); // swaps to 127.0.0.1 once and warns
+const browser = await launchBrowser({ width: 1440, height: 900 });
+try {
+  await browser.emulate({ width: 1440, height: 900, timezone: "Asia/Jakarta", locale: "id-ID" });
+  await browser.goto(`${base}/items`, { path: "/items", waitFor: "h1", settleMs: 900 });
+  await browser.screenshot("tmp/shots/items.png");
+} finally {
+  await browser.close();
+}
 ```
+
+`agent-browser` is still available for exploration, and `sweep.mjs --engine agent` keeps the old path for a project that cannot run Chrome directly. Do not mix the two engines in one evidence set.
+
+## Emulation
+
+- `emulate({ width, height })` fixes the viewport; `touch: true` switches `(pointer: coarse)` on and needs a reload before media queries apply.
+- `timezone` and `locale` make timestamps and number formats deterministic; set them from the adapter's report timezone.
+- `colorScheme` and `reducedMotion` emulate the media features.
+- `fixedTimeMs` pins `Date` for captures that must not drift. Never use it for a flow that depends on timers.
+- `--viewport 390x844 --touch` on the sweep is the phone pass; the accessibility gate measures reflow at 320px separately.
 
 ## Signing in
 
-Refs printed by `snapshot` become invalid after navigation, and some controlled inputs re-render on every keystroke. Prefer stable selectors:
+Prefer the real form once per role, then reuse the cookie:
 
-```bash
-agent-browser click "input[name=username]"
-agent-browser keyboard type "$E2E_USER"
-agent-browser click "input[type=password]"
-agent-browser keyboard type "$E2E_PASS"
-agent-browser press Enter
-agent-browser wait 2500
-agent-browser get url
+```js
+await browser.signIn({ baseUrl, path: "/masuk", userValue: process.env.E2E_USER, passValue: process.env.E2E_PASS });
 ```
 
-Read credentials from the environment, never from the routes file or the adapter. If the app restores a session asynchronously, a signed-in page can render the login screen for a moment. Poll the address until it settles before measuring.
-
-For a second role, use a separate session or clear cookies first:
-
-```bash
-agent-browser --session admin open "$BASE_URL"
-agent-browser --session member open "$BASE_URL"
-```
-
-Close every session when done.
+The helper clears cookies, fills the fields, clicks the submit button (falling back to Enter), and throws with the visible page text when it does not leave the login path. For a second role, clear cookies or start a second browser.
 
 ## Measuring a page
 
-Shell quoting can corrupt JavaScript with quotes, backticks, or `$`. Pass a base64 expression:
-
-```bash
-EXPR='JSON.stringify({path:location.pathname,h1:(document.querySelector("h1")||{}).innerText||null,overflow:document.documentElement.scrollWidth-window.innerWidth,imgNoAlt:Array.from(document.querySelectorAll("img")).filter(function(i){return !i.alt}).length})'
-agent-browser eval -b "$(printf %s "$EXPR" | base64 -w0)"
-```
-
-In PowerShell:
-
-```powershell
-$b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($expr))
-agent-browser eval -b $b64
-```
-
-`eval --stdin` is unreliable in some builds. Use the base64 argument.
+`browser.evaluate` returns the value of an expression; `evaluateJson` parses a JSON string. Pass expressions as strings inside the script, never through a Windows shell.
 
 Measure after the page settles:
 
 - `path` equals the intended route,
-- the page marker (`h1`, `[data-page]`, or a stable heading) is present and correct,
+- the page marker (`h1` or a stable selector) is present,
 - `scrollWidth - innerWidth <= 0`,
-- `errors` is empty,
+- the console and page error buffers are empty,
 - every image has an `alt` attribute,
 - `<html lang>` is not empty,
 - every button, link, input, select, and textarea has an accessible name,
-- `h1` count and duplicate ids are reported as diagnostics.
+- duplicate ids and small touch targets are reported as diagnostics.
 
-`alt=""` is valid for a decorative image; the sweep checks that the attribute exists. A control with `aria-label`, `title`, text, or an associated label passes. A bare icon button without one fails.
-
-Clear the error buffer before each route:
-
-```bash
-agent-browser errors --clear
-```
+The sweep implements those checks. A failed subresource is reported by the network buffer, not as a console error; a 4xx from an endpoint is data state, a 5xx or a network failure is not.
 
 ## The route sweep
 
-`scripts/sweep.mjs` reads `templates/routes.json`, signs in with `E2E_USER` and `E2E_PASS` when asked, and writes one line per route plus screenshots. It clears the browser session at the start unless `--keep-session` is passed, so a public sweep cannot inherit an admin session.
-
 ```bash
-node scripts/sweep.mjs \
-  --base "$BASE_URL" \
-  --routes .e2e/routes.json \
-  --out tmp/shots/sweep.json \
-  --shots tmp/shots \
-  --sign-in
+node scripts/sweep.mjs --base "$BASE_URL" \
+  --routes .e2e/routes.json --out tmp/shots/sweep.json \
+  --shots tmp/shots --sign-in \
+  --timezone Asia/Jakarta --locale id-ID
 ```
 
-Run it at 1440x900, then at 390x844. Keep the two result files separate. Run the public routes once without `--sign-in`, because a signed-out visitor is a real requirement.
+Screenshots are written to absolute paths, so a headless browser cannot resolve them against its own working directory. The sweep fails on a missing marker, a redirect to login, horizontal overflow, a console error, a missing language, an unnamed control, an image without `alt`, a 5xx, or a network error. Run it signed in, signed out, and at a phone viewport; keep the three result files apart.
 
 Pass the previous sweep with `--baseline` to fail on a route that used to pass, a new console error, a new overflow, or a new unnamed control. For the API matrix, `scripts/compare-runs.mjs` does the same for checks and timings.
 
 ## Visual diff
 
-A layout can break without changing the text, the overflow, or the console. Compare the live page with a screenshot from the previous sweep:
-
 ```bash
 node scripts/visual-diff.mjs --base "$BASE_URL" --routes .e2e/routes.json \
   --baseline tmp/shots/previous --out tmp/e2e/visual.json \
-  --diff-dir tmp/e2e/diffs --max-diff 0.5 --sign-in
+  --diff-dir tmp/e2e/diffs --mask "[data-e2e-volatile]" --sign-in
 ```
 
-Use the same viewport, theme, data, and redaction selectors for both runs. A missing baseline fails unless `--allow-missing` is passed. The diff image for each route is written to `--diff-dir`.
+- The current capture and the baseline must use the same viewport, timezone, locale, colour scheme, and data.
+- The baseline directory records those settings and an optional dataset hash in `.r-e2e-visual.json`. A different viewport or dataset is refused unless `--allow-data-drift` is passed.
+- Live regions (clocks, counters, fresh audit rows) make two honest captures differ. Declare them as `visualMask` in the routes file, pass `--mask`, or add `data-e2e-volatile`. Their rectangles are read from the current page and ignored in both images.
+- `--auto-mask` captures the page twice and masks the tiles that moved between the two shots. It catches animations, spinners, and a ticking clock; it does not catch rows that changed since the baseline was captured. For that, use `--data-cmd`: a changed dataset is refused instead of diffed.
+- Each route writes a diff image with changed pixels in red and masked pixels in grey, and the evidence records changed and compared pixels.
+
+Without masks, a data-driven screen can legitimately differ a few percent between two runs. That is a finding about the test, not the layout; mask the region or compare against a capture taken from the same data moments earlier.
 
 ## Redaction
 
-Add a global `redact` selector list to the routes file, or a `redact` list on one route. The sweep applies the selectors before the screenshot:
+Add a global `redact` selector list to the routes file, or one per route:
 
 ```json
 {
@@ -119,96 +97,59 @@ Add a global `redact` selector list to the routes file, or a `redact` list on on
 }
 ```
 
-The elements get an opaque black fill, transparent text, and a dark image filter. The page is not changed on disk, and the next navigation starts clean. Use a solid cover, never a blur.
-
-## Crawler
-
-When a new screen is added and the hand-written route list is stale, crawl the links:
-
-```bash
-node scripts/crawl.mjs --base "$BASE_URL" --start /dashboard \
-  --depth 2 --max 50 --out .e2e/routes-crawl.json --sign-in \
-  --login-config .e2e/routes.json
-```
-
-The crawler skips logout, delete, create, and edit links. Review the result, add the `access` expectations, and merge it into the real route file. A route that is absent from the menu can still exist.
-
-`routes.json` supports:
-
-- `baseUrl`: default base,
-- `login`: selectors and path for the sign-in form,
-- `routes`: `{ name, path, auth, marker }`, where `marker` is a CSS selector that must exist (default `h1`),
-- `variables`: values substituted into `{placeholders}` in a path.
-
-A route that redirects to the login page is a failure. The sweep reports `redirected: true`; do not accept it as a pass.
+The elements get an opaque black fill, transparent text, and a dark image filter. The page is not changed on disk.
 
 ## Multi-step flow
 
-For a wizard, checkout, kiosk, or approval chain, drive the flow with the UI, not with direct URLs alone:
+For a wizard, kiosk, or approval chain, drive the flow with the UI, not with direct URLs alone:
 
 1. reach the first screen through the same entry a user uses,
 2. perform each step and assert the visible confirmation,
 3. check the state after a reload,
 4. check the terminal state and the "back" path,
-5. take one screenshot per meaningful step, not one per click.
+5. take one screenshot per meaningful step.
 
-If a step is time-limited, extend the limit through the admin surface before the run, or test the timeout separately. Do not let a one-second timer turn a flow test into a flaky test.
+If a step is time-limited, extend the limit through the admin surface, or test the timeout separately.
 
 ## Touch targets
 
-`(pointer: coarse)` does not change with a viewport, and device emulation in headless Chrome may leave it false. Force it through CDP:
+`(pointer: coarse)` does not change with a viewport. The engine switches it with `Emulation.setTouchEmulationEnabled`, sets the mobile metrics, and reloads:
 
-1. read the page target from `http://127.0.0.1:<cdp-port>/json/list`,
-2. connect to its `webSocketDebuggerUrl`,
-3. send `Emulation.setTouchEmulationEnabled` with `{enabled:true,maxTouchPoints:5}`,
-4. send `Emulation.setDeviceMetricsOverride` with your phone width, height, scale factor, and `mobile:true`,
-5. send `Page.reload` and wait for the app,
-6. evaluate `matchMedia("(pointer: coarse)").matches` and the 44 px check.
+```bash
+node scripts/sweep.mjs --base "$BASE_URL" --routes .e2e/routes-touch.json \
+  --viewport 390x844 --touch --sign-in
+```
 
-Without the reload, `coarse` stays false. A keyboard skip link may remain below 44 px; it is not a touch target, so exclude it from the verdict and say why.
+A control counts as a 44px target when its visible box is large enough, or when an invisible box keeps every sampled point of a 44x44 square around its centre on the control. A keyboard skip link is reported and excluded: it is not a touch target.
 
 ## Permission matrix
 
 The sweep proves one signed-in view. The permission matrix proves the boundary:
 
 ```bash
-node scripts/permission-matrix.mjs \
-  --base "$BASE_URL" \
-  --routes .e2e/routes.json \
-  --roles admin,operator,pengesahan,anonymous \
+node scripts/permission-matrix.mjs --base "$BASE_URL" \
+  --routes .e2e/routes.json --roles admin,operator,anonymous \
   --out tmp/e2e/permissions.json
 ```
 
-Declare a `roles` block in the routes file with the environment variable names and a default expectation per role. Override per route with `access`. A denied route is detected by `denyText`; a signed-out route by the login path. The output is one row per role and route with `expected`, `actual`, and `pass`.
+Declare a `roles` block with environment variable names and a default expectation per role; override per route with `access`. A denied route is detected by `denyText`, case-insensitive; a signed-out route by the login address.
 
-Do not infer permission from the menu. A route can be absent from the navigation and still render for the wrong role.
+## Accessibility gate
+
+```bash
+node scripts/a11y.mjs --base "$BASE_URL" --routes .e2e/routes.json \
+  --out tmp/e2e/a11y.json --shots tmp/shots/a11y --sign-in
+```
+
+- Contrast is computed from the rendered foreground and the first opaque ancestor background: 4.5:1 normal, 3:1 large (24px, or 18.66px bold). Text over a background image is reported as unchecked instead of guessed.
+- Focus walks Tab and records the sequence. Focus that drops to `<body>` before any control is a failure; leaving the document after the last control is a normal wrap.
+- Reflow: 320x800 must not need horizontal scrolling.
+- Reduced motion: long animations under `prefers-reduced-motion: reduce` are reported; `--strict-motion` fails on them.
 
 ## Screenshots
 
 - Save to `tmp/shots/`, then copy the final set to `docs/screenshots/<run>/`.
 - Name with a number and the screen: `07-billing.png`, `21-approval.png`.
 - Take the screenshot after the text and the numbers are correct.
-- Use seeded or synthetic data. Redact names, emails, phone numbers, account numbers, identity numbers, and tokens before the image is published.
-- A screenshot of an error state is evidence only when the caption says it is an error state.
-- Check that every image referenced by the report exists before exporting the PDF.
-
-If the model cannot view images, do not claim a visual judgement. Report the measured DOM values and say that the final visual review is left to a human.
-
-## Report PDF
-
-An HTML report with print CSS can become the PDF through the browser:
-
-```bash
-agent-browser --allow-file-access open "file:///absolute/path/report.html"
-agent-browser wait --load networkidle
-agent-browser pdf docs/report.pdf
-```
-
-Check the image count and the PDF size. A 30-section report with missing images is not a deliverable.
-
-## Traps
-
-- A screenshot taken before the data settles is evidence of the wrong state.
-- `file://` navigation in the same tab as the app can race a parallel command. Finish the app sweep first, then render the report.
-- A long browser session can wedge the daemon. Close it and start a fresh one before blaming the app.
-- Do not mix a signed-out public sweep and a signed-in sweep in one result file.
+- Use seeded or synthetic data. Redact personal data before publishing.
+- Check that every image referenced by the report exists and is non-empty; the report builder does this and refuses a stale gallery.

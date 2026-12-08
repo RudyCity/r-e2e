@@ -1,0 +1,45 @@
+{
+  "$comment": "One ordered pass. Every step is a command; evidence files and expectations turn a command into a gate. Copy to .e2e/run.json and edit. Background steps start a server and stop it at the end unless stopAtEnd is false.",
+  "steps": [
+    {
+      "name": "freeze",
+      "command": "node .agents/skills/r-e2e/scripts/freeze.mjs --root . --config .e2e/freeze.json --out tmp/e2e/freeze.json"
+    },
+    {
+      "name": "typecheck",
+      "command": "npm run typecheck",
+      "timeoutMs": 300000
+    },
+    {
+      "name": "build",
+      "command": "npm run build",
+      "timeoutMs": 300000
+    },
+    {
+      "name": "seed-copy",
+      "command": "sh scripts/reset-copy.sh",
+      "env": { "E2E_DB": "tmp/e2e-copy.db" },
+      "timeoutMs": 300000
+    },
+    {
+      "name": "start-copy",
+      "command": "node server/index.js",
+      "env": { "PORT": "3106", "E2E_DB": "tmp/e2e-copy.db" },
+      "background": true,
+      "ready": { "url": "http://127.0.0.1:3106/api/health", "timeoutMs": 90000 }
+    },
+    {
+      "name": "api-matrix",
+      "command": "node scripts/e2e-full.mjs",
+      "env": { "E2E_BASE_URL": "http://127.0.0.1:3106" },
+      "timeoutMs": 600000,
+      "evidence": "tmp/e2e/hasil.json",
+      "expect": { "totals.failed": 0, "totals.checks": { "min": 100 } }
+    },
+    {
+      "name": "scan",
+      "command": "node .agents/skills/r-e2e/scripts/scan-sensitive.mjs . --allow .e2e/scan-allow.json",
+      "timeoutMs": 180000
+    }
+  ]
+}

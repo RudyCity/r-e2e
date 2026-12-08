@@ -52,10 +52,10 @@ Before publishing a report:
 
 1. `git status --short` shows only intended files.
 2. `git ls-files` contains no `.env`, database, dump, screenshot with personal data, or report with real people.
-3. Run the scanner over the working tree:
+3. Run the scanner over the working tree, with the documented allowlist when the project has one:
 
    ```bash
-   node scripts/scan-sensitive.mjs .
+   node scripts/scan-sensitive.mjs . --allow .e2e/scan-allow.json
    ```
 
 4. Run the scanner over the staged files and over the history you intend to publish. A single fresh commit is easier to audit than a long history.
@@ -78,7 +78,18 @@ The scanner is a net, not a guarantee. Read the diff.
 
 It reports the file and line, not the matched value. Add project-specific patterns with `--patterns .e2e/redaction.txt`, one regular expression per line.
 
-False positives are normal. Mark an allowlist entry only after reading the line.
+False positives are normal. A seed script must set the documented demo password, and a fixture must know its own token; those literals are legitimate and must stay visible. Exempt them in `.e2e/scan-allow.json`:
+
+```json
+{
+  "allow": [
+    { "file": "scripts/seed.ts", "pattern": "literal secret assignment",
+      "reason": "the seeder creates the documented demo accounts" }
+  ]
+}
+```
+
+A rule needs `file`, `pattern`, and a non-empty `reason`; a rule without a reason is ignored, so the exemption list cannot grow silently. `file` matches a path suffix or a `*` pattern, `pattern` is the finding name, and an optional `line` narrows it to one line. Exemptions are printed as ALLOW and counted in the JSON. Review the allowlist whenever the scanner changes a rule.
 
 ## Public repository checklist
 
