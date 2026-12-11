@@ -33,6 +33,7 @@ A page that renders is not a correct ledger. A green happy path is not a release
 | Database | `db-integrity.mjs` | orphans, duplicates, counters, totals | `tmp/e2e/db.json` |
 | Contract | `openapi-check.mjs` | recorded shapes against a published spec | console |
 | Security headers | `security-headers.mjs` | CSP, clickjacking, nosniff, HSTS, cookie flags on the checked responses | `tmp/e2e/security-headers.json` |
+| Coverage | `check-coverage.mjs` | every declared area present at/above its minimum, total not below baseline | console + JSON |
 | Report | `build-report.mjs` | Markdown, HTML, and PDF, with ledger and image gates | `docs/e2e-report-*.{md,html,pdf}` |
 | Self-test | `selftest.mjs` + canary | every helper and every gate, including deliberate failures | console |
 | Scanner | `scan-sensitive.mjs` | secrets, personal data, absolute paths, with a reasoned allowlist | console + JSON |
@@ -153,6 +154,10 @@ node .agents/skills/r-e2e/scripts/stability.mjs --repeat 5 \
 node .agents/skills/r-e2e/scripts/security-headers.mjs \
   --config .e2e/security-headers.json --out tmp/e2e/security-headers.json
 
+# the matrix must not have shrunk: declared areas present, total at baseline
+node .agents/skills/r-e2e/scripts/check-coverage.mjs \
+  --evidence tmp/e2e/hasil.json --coverage .e2e/coverage.json --json tmp/e2e/coverage-out.json
+
 # database and contract checks
 node .agents/skills/r-e2e/scripts/db-integrity.mjs \
   --checks .e2e/db-checks.json --out tmp/e2e/db.json
@@ -259,6 +264,7 @@ templates/
   scan-allow.json        documented scanner exemptions
   db-checks.json         database integrity checks
   security-headers.json  required response headers and cookie flags
+  coverage.json          per-area minimums and the baseline total
 fixtures/canary/         a tiny app with known defects; proves every gate fails
 scripts/
   lib/browser.mjs        Chrome launch, CDP page session, emulation, interception
@@ -285,6 +291,7 @@ scripts/
   webhook-capture.mjs    receive and inspect an outgoing webhook
   smtp-capture.mjs       receive outgoing email with a local SMTP sink
   security-headers.mjs   CSP, clickjacking, nosniff, HSTS, cookie flags
+  check-coverage.mjs     declared areas present, total not below baseline
   init.mjs               scaffold .e2e/ from templates, never overwriting
   build-report.mjs       Markdown, HTML, and PDF with ledger and provenance gates
   scan-sensitive.mjs     secret, personal-data, and absolute-path scanner
@@ -294,7 +301,7 @@ scripts/
 
 ## Versioning
 
-Releases are semver tags. `1.5.0` replaced the browser daemon with the Chrome DevTools engine, added the ordered pass, freeze, accessibility and growth gates, made the state audit use request interception, added visual masks and dataset identity, gave the scanner a reasoned allowlist, made the report builder enforce the ledger and render the PDF, and added the canary fixtures. `1.5.1` is this README, `touchExclude` for keyboard-only controls, background server logs written straight to disk, and the removal of the retired proxy helper. `1.6.0` turns the documented pagination, concurrency, invariant, and real-time probes into runner helpers (`collectPages`, `concurrent`, `suite.invariant`, `collectSse`, `collectWs`), adds the `security-headers.mjs` gate for response headers and cookie flags, and adds `init.mjs` to scaffold the adapter without overwriting hand-edited files. The changelog lives in the release notes; the method lives in `SKILL.md`.
+Releases are semver tags. `1.5.0` replaced the browser daemon with the Chrome DevTools engine, added the ordered pass, freeze, accessibility and growth gates, made the state audit use request interception, added visual masks and dataset identity, gave the scanner a reasoned allowlist, made the report builder enforce the ledger and render the PDF, and added the canary fixtures. `1.5.1` is this README, `touchExclude` for keyboard-only controls, background server logs written straight to disk, and the removal of the retired proxy helper. `1.6.0` turns the documented pagination, concurrency, invariant, and real-time probes into runner helpers (`collectPages`, `concurrent`, `suite.invariant`, `collectSse`, `collectWs`), adds the `security-headers.mjs` gate for response headers and cookie flags, and adds `init.mjs` to scaffold the adapter without overwriting hand-edited files. `1.7.0` adds `check-coverage.mjs`: the coverage file SKILL.md always required is now a runnable gate, so a matrix that shrank below its baseline or lost an area fails even when every remaining check passes. The changelog lives in the release notes; the method lives in `SKILL.md`.
 
 ## License
 

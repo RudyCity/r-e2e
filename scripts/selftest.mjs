@@ -525,6 +525,26 @@ try {
   const dbRun = node([join(here, "db-integrity.mjs"), "--checks", join(work, "db-checks.json"), "--out", join(work, "db.json")]);
   check("db integrity fails on an out-of-range value", dbRun.status === 1 && dbRun.out.includes("maximum"), dbRun.out.slice(0, 200));
 
+  // ---------------------------------------------------------- coverage
+  const coverageEvidence = {
+    totals: { checks: 14, passed: 14, failed: 0 },
+    areas: [
+      { area: "auth", pass: 4, total: 4 },
+      { area: "core", pass: 10, total: 10 },
+    ],
+    checks: [],
+  };
+  writeFileSync(join(work, "coverage-evidence.json"), JSON.stringify(coverageEvidence));
+  writeFileSync(join(work, "coverage-pass.json"), JSON.stringify({ minTotal: 10, areas: { auth: { min: 4 }, core: { min: 5 } } }));
+  const coveragePass = node([join(here, "check-coverage.mjs"), "--evidence", join(work, "coverage-evidence.json"), "--coverage", join(work, "coverage-pass.json")]);
+  check("coverage passes when every declared area is present", coveragePass.status === 0, coveragePass.out.slice(0, 300));
+  writeFileSync(join(work, "coverage-shrink.json"), JSON.stringify({ minTotal: 20, areas: { auth: { min: 9 }, probes: { min: 3 } } }));
+  const coverageShrink = node([join(here, "check-coverage.mjs"), "--evidence", join(work, "coverage-evidence.json"), "--coverage", join(work, "coverage-shrink.json")]);
+  check("coverage fails below a minimum and on a missing area", coverageShrink.status === 1 && coverageShrink.out.includes("below") && coverageShrink.out.includes("missing"), coverageShrink.out.slice(0, 300));
+  writeFileSync(join(work, "coverage-extra.json"), JSON.stringify({ areas: { auth: { min: 1 } } }));
+  const coverageExtra = node([join(here, "check-coverage.mjs"), "--evidence", join(work, "coverage-evidence.json"), "--coverage", join(work, "coverage-extra.json")]);
+  check("coverage fails on an undeclared area", coverageExtra.status === 1 && coverageExtra.out.includes("not declared"), coverageExtra.out.slice(0, 300));
+
   // -------------------------------------------------- security headers
   // Async spawn: the fixture server lives in this process.
   writeFileSync(join(work, "headers-pass.json"), JSON.stringify({ baseUrl, checks: [{ name: "secure endpoint", path: "/secure" }] }));

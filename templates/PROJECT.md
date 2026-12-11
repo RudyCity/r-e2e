@@ -108,7 +108,7 @@ The numbers that must always add up or the permissions that must always hold.
 - Report scenario: `.e2e/report.json`
 - Defect ledger: `.e2e/known-issues.md`
 - Scanner allowlist: `.e2e/scan-allow.json`, with a reason per entry
-- Coverage map: `.e2e/coverage.md`
+- Coverage map: `.e2e/coverage.md`; coverage gate: `.e2e/coverage.json` (per-area minimums + baseline total), evidence `tmp/e2e/coverage-out.json`
 
 ## Notes
 

@@ -161,7 +161,14 @@ try {
   const secureHeaders = node([join(scripts, "security-headers.mjs"), "--config", join(work, "headers-secure.json")]);
   result("security headers reject an unflagged cookie but pass the hardened route", secureHeaders.status === 1 && secureHeaders.out.includes("HttpOnly") && secureHeaders.out.includes("PASS  secure"), secureHeaders.out.slice(-300));
 
-  // 9. Browser gates, only when Chrome exists.
+  // 9. Coverage gate: a matrix that shrank (area gone, total below the
+  // baseline) must fail even when every remaining check passes.
+  writeFileSync(join(work, "coverage-evidence.json"), JSON.stringify({ totals: { checks: 5, passed: 5, failed: 0 }, areas: [{ area: "auth", pass: 5, total: 5 }], checks: [] }));
+  writeFileSync(join(work, "coverage.json"), JSON.stringify({ minTotal: 12, areas: { auth: { min: 5 }, probes: { min: 4 } } }));
+  const coverage = node([join(scripts, "check-coverage.mjs"), "--evidence", join(work, "coverage-evidence.json"), "--coverage", join(work, "coverage.json")]);
+  result("coverage gate rejects a shrunken matrix", coverage.status === 1 && coverage.out.includes("missing") && coverage.out.includes("baseline"), coverage.out.slice(-300));
+
+  // 10. Browser gates, only when Chrome exists.
   if (!chrome()) {
     skippedGate("sweep flags an unnamed control", "Chrome not available");
     skippedGate("a11y flags low contrast and reflow", "Chrome not available");

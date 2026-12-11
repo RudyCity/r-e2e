@@ -1,0 +1,10 @@
+{
+  "minTotal": 100,
+  "allowExtraAreas": false,
+  "areas": {
+    "public": { "min": 3 },
+    "authentication": { "min": 10 },
+    "core lifecycle": { "min": 30 },
+    "invariants": { "min": 5 }
+  }
+}

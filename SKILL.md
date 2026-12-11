@@ -2,7 +2,7 @@
 name: r-e2e
 description: "Universal end-to-end verification for a running web app. Use whenever the user asks to test every feature end to end, run a full release check, verify a whole user journey from empty state to a published result, hunt bugs and bottlenecks, produce a screenshot report, or prove a build is ready for handover. Works for any stack because it reads a project adapter for the start commands, roles, routes, critical flows, and data policy, then runs an API matrix, destructive probes on database copies, a browser and mobile sweep, a performance pass, and a written report."
 whenToUse: "Use for end-to-end testing, release verification, full-feature acceptance, regression across a user journey, bug and bottleneck hunting, screenshot evidence, or a pre-handover quality gate on any web application."
-version: 1.6.0
+version: 1.7.0
 ---
 
 # r-e2e: universal end-to-end verification
@@ -28,6 +28,7 @@ A pass is only a pass when a command or a measurement produced it. The report mu
 13. A stability report from `scripts/stability.mjs`: repeat the matrix or the edge probes, resetting the dataset between repeats, and flag flaky checks.
 14. Database checks from `scripts/db-integrity.mjs` and an OpenAPI check from `scripts/openapi-check.mjs` when the project has those contracts.
 15. A security-headers verdict from `scripts/security-headers.mjs`: CSP, clickjacking protection, nosniff, referrer and permissions policy, HSTS where the base URL is https, forbidden leak headers, and the flags on every cookie the checked responses set. Cookie values are never recorded.
+16. A coverage verdict from `scripts/check-coverage.mjs`: every area the adapter declares is present with at least its declared checks, and the total is not below the baseline. A green matrix over fewer checks is a skipped block, not a pass.
 
 ## Read the project adapter first
 
@@ -76,7 +77,7 @@ If the main dataset is reset after the screenshots, the gallery no longer descri
 
 The project adapter may tighten these defaults. It must not silently loosen them.
 
-**API matrix.** Every assertion prints PASS, the evidence file reports 0 failed, and the area counts match the coverage file. A total lower than the baseline means a block was skipped.
+**API matrix.** Every assertion prints PASS, the evidence file reports 0 failed, and `check-coverage.mjs` reports 0 violations against `.e2e/coverage.json`: every declared area present at or above its minimum, no undeclared area, and the total not below the baseline. A total lower than the baseline means a block was skipped.
 
 **Browser sweep.** Every route reports all of:
 
@@ -354,6 +355,7 @@ It starts a local fixture server, exercises the runner, the comparison, the repo
 - `templates/scan-allow.json`: documented exemptions for the scanner.
 - `templates/db-checks.json`: database integrity checks.
 - `templates/security-headers.json`: required response headers and cookie flags, and the responses to check.
+- `templates/coverage.json`: per-area minimum check counts and the baseline total the matrix must not shrink below.
 - `fixtures/canary/`: a tiny app with known defects; proves every gate fails on its own bug.
 - `scripts/example-matrix.mjs`: a minimal matrix harness to copy.
 - `scripts/lib/runner.mjs`: HTTP client, assertions (including sum-of-parts invariants), polling, retry, GraphQL, evidence, benchmark, pagination walks, concurrent probes, SSE and WebSocket collectors.
@@ -377,6 +379,7 @@ It starts a local fixture server, exercises the runner, the comparison, the repo
 - `scripts/webhook-capture.mjs`: receive an outgoing webhook and inspect the request.
 - `scripts/smtp-capture.mjs`: receive outgoing email with a minimal local SMTP sink.
 - `scripts/security-headers.mjs`: CSP, clickjacking, nosniff, referrer/permissions policy, HSTS, forbidden headers, and cookie flags from the adapter.
+- `scripts/check-coverage.mjs`: fail when a declared area is missing, below its minimum, undeclared in the adapter, or the total shrinks below the baseline.
 - `scripts/init.mjs`: scaffold `.e2e/` from the templates without overwriting hand-edited adapter files.
 - `scripts/build-report.mjs`: Markdown, HTML, and PDF with ledger, freeze, and image gates.
 - `scripts/scan-sensitive.mjs`: local scanner for secrets, personal data, and absolute paths, with a reasoned allowlist.

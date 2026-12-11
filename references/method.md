@@ -245,3 +245,14 @@ The adapter decides what is required: CSP and any directives it must contain, cl
 
 For the probes behind this section, the runner now carries the helpers the domain playbooks describe: `collectPages` walks a paginated list and names duplicate ids across pages; `concurrent` runs race probes and reports every slot; `suite.invariant` asserts that parts sum to the whole and fails closed on non-numbers; `collectSse` and `collectWs` collect real-time events without a browser.
 
+## 17. Coverage
+
+A skipped block leaves no trace in a list of passes. Declare the floor in `.e2e/coverage.json` — per-area minimums (or exact counts for areas that must not change size) and a baseline total — then run `check-coverage.mjs` against the evidence:
+
+```bash
+node scripts/check-coverage.mjs --evidence tmp/e2e/hasil.json \
+  --coverage .e2e/coverage.json --json tmp/e2e/coverage-out.json
+```
+
+A declared area missing from the evidence, an area below its minimum, an area in the evidence that the coverage file does not declare, a total below the baseline, and area totals that do not add up to the evidence total are all violations. `allowExtraAreas: true` opts out of the undeclared-area rule when the adapter deliberately lets the matrix grow new areas without updating the file first. Raise the baseline deliberately, in the same commit that adds the checks; never lower it to make a shrinking matrix pass.
+
