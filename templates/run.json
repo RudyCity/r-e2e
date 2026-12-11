@@ -37,6 +37,11 @@
       "expect": { "totals.failed": 0, "totals.checks": { "min": 100 } }
     },
     {
+      "name": "security-headers",
+      "command": "node .agents/skills/r-e2e/scripts/security-headers.mjs --config .e2e/security-headers.json --base http://127.0.0.1:3106 --out tmp/e2e/security-headers.json",
+      "timeoutMs": 120000
+    },
+    {
       "name": "scan",
       "command": "node .agents/skills/r-e2e/scripts/scan-sensitive.mjs . --allow .e2e/scan-allow.json",
       "timeoutMs": 180000

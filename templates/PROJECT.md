@@ -98,6 +98,7 @@ The numbers that must always add up or the permissions that must always hold.
 - State audit: `.e2e/states.json`
 - Accessibility: `tmp/e2e/a11y.json`
 - Database checks: `.e2e/db-checks.json`
+- Security headers: `.e2e/security-headers.json`, evidence `tmp/e2e/security-headers.json`
 - OpenAPI document: `openapi.json`, when the project publishes one
 - Visual baseline: the screenshot directory of the previous sweep, with its `.r-e2e-visual.json`
 - Permission matrix: `tmp/e2e/permissions.json`

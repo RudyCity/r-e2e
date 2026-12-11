@@ -4,11 +4,12 @@
 // before they are used against a real product.
 
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { at, createClient, createSuite, graphql, retry, until } from "./lib/runner.mjs";
+import { at, collectPages, collectSse, collectWs, concurrent, createClient, createSuite, graphql, retry, until } from "./lib/runner.mjs";
 import { compareShapes, isBreaking, shapeOf, shapeOfMany } from "./lib/shape.mjs";
 import { changedTiles, decodePng, diffPng, encodePng } from "./lib/png.mjs";
 import { validateShape } from "./lib/openapi.mjs";
@@ -78,7 +79,58 @@ const server = createServer((request, response) => {
   if (request.method === "POST" && request.url === "/api/items") return send(201, { id: 3 });
   if (request.method === "POST" && request.url === "/api/graphql") return send(200, { data: { ok: true } });
   if (request.method === "GET" && request.url === "/api/error") return send(500, { error: "boom" });
+  if (request.method === "GET" && request.url.startsWith("/api/things")) {
+    const url = new URL(request.url, "http://fixture");
+    const page = Number(url.searchParams.get("page") ?? 1);
+    const limit = Number(url.searchParams.get("limit") ?? 3);
+    const all = [1, 2, 3, 4, 5, 6, 7].map((id) => ({ id }));
+    return send(200, { items: all.slice((page - 1) * limit, page * limit), total: all.length });
+  }
+  if (request.method === "GET" && request.url === "/api/events") {
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.end(': ping\n\nevent: tick\ndata: {"n":1}\n\ndata: plain\n\n');
+    return;
+  }
+  if (request.method === "GET" && (request.url === "/secure" || request.url === "/bad-cookie")) {
+    const cookie = request.url === "/secure" ? "sid=abc; Path=/; HttpOnly; SameSite=Lax" : "bare=abc; Path=/";
+    response.writeHead(200, {
+      "content-type": "application/json",
+      "content-security-policy": "default-src 'self'",
+      "x-frame-options": "DENY",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer",
+      "permissions-policy": "camera=(), microphone=()",
+      "set-cookie": cookie,
+    });
+    response.end(JSON.stringify({ ok: true }));
+    return;
+  }
   return send(404, { error: "not found" });
+});
+
+// Minimal WebSocket echo of two fixed frames, just enough to prove the
+// collectWs helper against a real socket: handshake plus unfragmented text.
+function wsTextFrame(text) {
+  const payload = Buffer.from(text);
+  return Buffer.concat([Buffer.from([0x81, payload.length]), payload]);
+}
+server.on("upgrade", (request, socket) => {
+  socket.on("error", () => {});
+  if (request.url !== "/api/ws" || !request.headers["sec-websocket-key"]) {
+    socket.destroy();
+    return;
+  }
+  const accept = createHash("sha1").update(`${request.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
+  socket.write([
+    "HTTP/1.1 101 Switching Protocols",
+    "Upgrade: websocket",
+    "Connection: Upgrade",
+    `Sec-WebSocket-Accept: ${accept}`,
+    "",
+    "",
+  ].join("\r\n"));
+  socket.write(wsTextFrame(JSON.stringify({ hello: 1 })));
+  socket.write(wsTextFrame("plain"));
 });
 
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -124,6 +176,44 @@ try {
     { attempts: 2, delay: 10 },
   );
   suite.check("retry recovers on the second attempt", retried === "ok" && tries === 2);
+
+  // Pagination: the walk must collect every row once, and a duplicate id
+  // across pages must be reported, not hidden by the total.
+  const walked = await collectPages(client, "/api/things", { pageSize: 3 });
+  suite.check("pagination collects all seven rows", walked.items.length === 7 && walked.declaredTotal === 7, walked);
+  suite.check("pagination reports no duplicates on a clean list", walked.duplicates.length === 0 && walked.complete, walked.duplicates);
+  const stubPages = { 1: [{ id: 1 }, { id: 2 }], 2: [{ id: 2 }, { id: 3 }], 3: [] };
+  const stubClient = {
+    async call(_method, path) {
+      const page = Number(new URL(path, "http://stub").searchParams.get("page") ?? 1);
+      return { status: 200, body: { items: stubPages[page] ?? [], total: 3 } };
+    },
+  };
+  const overlapping = await collectPages(stubClient, "/api/things", { pageSize: 2 });
+  suite.check("pagination names a row repeated across pages", overlapping.duplicates.length === 1 && overlapping.duplicates[0] === 2, overlapping.duplicates);
+
+  // Concurrency: every slot reports its own outcome.
+  const settled = await concurrent([
+    async () => 1,
+    async () => {
+      throw new Error("loser");
+    },
+  ]);
+  suite.check("concurrent returns per-slot outcomes", settled[0].status === "fulfilled" && settled[0].value === 1 && settled[1].status === "rejected", settled.map((entry) => entry.status));
+
+  // Invariants: parts must sum to the whole, and bad input fails closed.
+  const invariantSuite = createSuite({ name: "invariant", outFile: join(work, "invariant.json") });
+  invariantSuite.invariant("line items add to the order total", [10, 20, 12], 42);
+  invariantSuite.invariant("a mismatch is caught", [10, 20], 99);
+  invariantSuite.invariant("a non-number part fails closed", [10, "x"], 10);
+  const invariantSummary = invariantSuite.summary();
+  check("invariant passes a true sum and fails a false one", invariantSummary.passed === 1 && invariantSummary.failed === 2, invariantSummary);
+
+  // Real-time: a stream and a socket, collected without a browser.
+  const events = await collectSse(`${baseUrl}/api/events`);
+  check("collectSse parses named events and json data", events.length === 2 && events[0].event === "tick" && events[0].json?.n === 1 && events[1].data === "plain", events);
+  const messages = await collectWs(`${baseUrl.replace("http", "ws")}/api/ws`, { maxEvents: 2, timeoutMs: 5000 });
+  check("collectWs collects socket messages", messages.length === 2 && messages[0].json?.hello === 1 && messages[1].data === "plain", messages);
 
   suite.skip("a check that needs an external service", "fixture does not provide it");
   suite.observe("row count observed", 2);
@@ -434,6 +524,29 @@ try {
   );
   const dbRun = node([join(here, "db-integrity.mjs"), "--checks", join(work, "db-checks.json"), "--out", join(work, "db.json")]);
   check("db integrity fails on an out-of-range value", dbRun.status === 1 && dbRun.out.includes("maximum"), dbRun.out.slice(0, 200));
+
+  // -------------------------------------------------- security headers
+  // Async spawn: the fixture server lives in this process.
+  writeFileSync(join(work, "headers-pass.json"), JSON.stringify({ baseUrl, checks: [{ name: "secure endpoint", path: "/secure" }] }));
+  const headersPass = await nodeAsync([join(here, "security-headers.mjs"), "--config", join(work, "headers-pass.json"), "--out", join(work, "headers.json")]);
+  check("security headers pass on a hardened response", headersPass.status === 0, headersPass.out.slice(0, 300));
+  writeFileSync(join(work, "headers-fail.json"), JSON.stringify({ baseUrl, checks: [{ name: "bare endpoint", path: "/api/items" }] }));
+  const headersFail = await nodeAsync([join(here, "security-headers.mjs"), "--config", join(work, "headers-fail.json")]);
+  check("security headers fail on a bare response", headersFail.status === 1 && headersFail.out.includes("content-security-policy"), headersFail.out.slice(0, 300));
+  writeFileSync(join(work, "headers-cookie.json"), JSON.stringify({ baseUrl, checks: [{ name: "bare cookie", path: "/bad-cookie" }] }));
+  const headersCookie = await nodeAsync([join(here, "security-headers.mjs"), "--config", join(work, "headers-cookie.json")]);
+  check("security headers fail on an unflagged cookie", headersCookie.status === 1 && headersCookie.out.includes("HttpOnly"), headersCookie.out.slice(0, 300));
+
+  // ---------------------------------------------------------------- init
+  const adapterDir = join(work, "adapter");
+  const initFirst = node([join(here, "init.mjs"), "--dir", adapterDir]);
+  check("init scaffolds the adapter templates", initFirst.status === 0 && existsSync(join(adapterDir, "PROJECT.md")) && existsSync(join(adapterDir, "security-headers.json")), initFirst.out.slice(0, 300));
+  writeFileSync(join(adapterDir, "routes.json"), "hand edited");
+  const initSecond = node([join(here, "init.mjs"), "--dir", adapterDir]);
+  check("init never overwrites a hand-edited adapter file", initSecond.status === 0 && readFileSync(join(adapterDir, "routes.json"), "utf8") === "hand edited", initSecond.out.slice(0, 200));
+  const initForce = node([join(here, "init.mjs"), "--dir", adapterDir, "--force"]);
+  const templateRoutes = readFileSync(join(here, "..", "templates", "routes.json"), "utf8");
+  check("init --force restores the template", initForce.status === 0 && readFileSync(join(adapterDir, "routes.json"), "utf8") === templateRoutes, initForce.out.slice(0, 200));
 
   // ----------------------------------------------------------- scanner
   const leakDir = join(work, "leak");

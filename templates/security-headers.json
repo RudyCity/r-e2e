@@ -1,0 +1,30 @@
+{
+  "baseUrl": "http://127.0.0.1:3000",
+  "require": {
+    "contentSecurityPolicy": true,
+    "cspMustContain": ["default-src 'self'"],
+    "clickjacking": true,
+    "nosniff": true,
+    "referrerPolicy": true,
+    "permissionsPolicy": true,
+    "hsts": "auto",
+    "hstsMinAgeSeconds": 31536000,
+    "forbiddenHeaders": ["x-powered-by"],
+    "cookies": {
+      "httpOnly": true,
+      "secure": "auto",
+      "sameSite": true,
+      "allowHttpOnly": []
+    }
+  },
+  "checks": [
+    { "name": "home page", "path": "/" },
+    {
+      "name": "login response sets a hardened cookie",
+      "method": "POST",
+      "path": "/api/auth/login",
+      "expectStatus": 200,
+      "body": { "username": { "env": "E2E_USER" }, "password": { "env": "E2E_PASS" } }
+    }
+  ]
+}

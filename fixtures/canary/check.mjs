@@ -152,7 +152,16 @@ try {
   const manifestText = readFileSync(join(work, "run-manifest.json"), "utf8");
   result("run stops at the first failing step", run.status === 1 && !manifestText.includes('"never"'), run.out.slice(-200));
 
-  // 8. Browser gates, only when Chrome exists.
+  // 8. Security headers gate: bare responses and unflagged cookies fail,
+  // a hardened response passes.
+  writeFileSync(join(work, "headers-bare.json"), JSON.stringify({ baseUrl: base, checks: [{ name: "page", path: "/page" }] }));
+  const bareHeaders = node([join(scripts, "security-headers.mjs"), "--config", join(work, "headers-bare.json")]);
+  result("security headers reject a bare page", bareHeaders.status === 1 && bareHeaders.out.includes("content-security-policy"), bareHeaders.out.slice(-200));
+  writeFileSync(join(work, "headers-secure.json"), JSON.stringify({ baseUrl: base, checks: [{ name: "secure", path: "/secure" }, { name: "bad cookie", path: "/bad-cookie" }] }));
+  const secureHeaders = node([join(scripts, "security-headers.mjs"), "--config", join(work, "headers-secure.json")]);
+  result("security headers reject an unflagged cookie but pass the hardened route", secureHeaders.status === 1 && secureHeaders.out.includes("HttpOnly") && secureHeaders.out.includes("PASS  secure"), secureHeaders.out.slice(-300));
+
+  // 9. Browser gates, only when Chrome exists.
   if (!chrome()) {
     skippedGate("sweep flags an unnamed control", "Chrome not available");
     skippedGate("a11y flags low contrast and reflow", "Chrome not available");

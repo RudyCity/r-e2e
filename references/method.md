@@ -232,3 +232,16 @@ Record median, p95, and max for every benchmarked endpoint. Store `default` and 
 
 Keep the budgets tied to a dataset size. A p95 budget on 200 rows does not apply to 3.000 rows. State the dataset in the budget note or the adapter.
 
+## 16. Security headers
+
+Response headers are part of the contract a browser enforces. Check them on the responses that matter — the page, the login, the public surface — not only on `/`:
+
+```bash
+node scripts/security-headers.mjs --config .e2e/security-headers.json \
+  --out tmp/e2e/security-headers.json
+```
+
+The adapter decides what is required: CSP and any directives it must contain, clickjacking protection, `nosniff`, referrer and permissions policy, HSTS minimum age, forbidden leak headers, and cookie flags (HttpOnly, SameSite, Secure). A missing header fails even when the feature works, because the browser is the only thing that would have enforced it. HSTS and cookie Secure are skipped over plain http and required automatically over https; `SameSite=None` without Secure always fails. See `references/security.md` for the judgement calls.
+
+For the probes behind this section, the runner now carries the helpers the domain playbooks describe: `collectPages` walks a paginated list and names duplicate ids across pages; `concurrent` runs race probes and reports every slot; `suite.invariant` asserts that parts sum to the whole and fails closed on non-numbers; `collectSse` and `collectWs` collect real-time events without a browser.
+

@@ -73,7 +73,22 @@ suite.area("core lifecycle");
 suite.area("invariants");
 
 // TODO: assert that the sum of the parts equals the whole, for money, stock,
-// votes, quota, or whatever this product must never get wrong.
+// votes, quota, or whatever this product must never get wrong. The runner
+// carries the assertion; a tolerance is for floating-point money only, and
+// the label must say so.
+//
+// const order = await client.call("GET", `/api/orders/${created.body?.id}`);
+// const lines = order.body?.lines ?? [];
+// suite.invariant(
+//   "line items add to the order total",
+//   lines.map((line) => line.price * line.qty),
+//   order.body?.total,
+// );
+//
+// Pagination is a walk, not a first page:
+// const walked = await collectPages(client, "/api/items", { pageSize: 50 });
+// suite.check("no row appears twice across pages", walked.duplicates.length === 0, walked.duplicates);
+// suite.check("the walk collected the declared total", walked.items.length === walked.declaredTotal, walked.declaredTotal);
 
 // ------------------------------------------------------------------ finish
 const result = suite.write();

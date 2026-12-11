@@ -143,6 +143,8 @@ Traps:
 - a poll that stacks timers,
 - a payload that includes another tenant's data.
 
+`collectSse(url)` and `collectWs(url)` in `scripts/lib/runner.mjs` collect the events without a browser, with a timeout that reports the partial list instead of hanging. Two clients on one channel is a `concurrent()` probe: collect from both at once and compare what each scope received.
+
 ## 7. Multi-tenant and scoping
 
 What to test:
@@ -188,6 +190,8 @@ Traps:
 - a page size taken from the client without a maximum,
 - an `OR` filter that ignores the tenant,
 - a search that leaks a count of another user's rows.
+
+`collectPages(client, path, { pageSize })` walks the whole list and returns `duplicates` (ids seen on more than one page), the declared total, and whether the walk completed. Assert all three; a total that matches while a row appears twice is the defect this probe exists to catch.
 
 ## 9. Accessibility and mobile
 

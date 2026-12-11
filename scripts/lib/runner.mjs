@@ -195,6 +195,26 @@ export function createSuite({ name = "e2e", outFile = "tmp/e2e/hasil.json" } = {
       record(label, ok, ok ? undefined : { status: result?.status, body: result?.body, expected });
       return ok;
     },
+    /**
+     * Assert that the parts add up to the whole: money lines to an order
+     * total, stock events to a counter, votes to a turnout. `parts` must be
+     * finite numbers; anything else is a failed check, never a coerced pass.
+     * Pass a tolerance for floating-point money, and say so in the label.
+     */
+    invariant(label, parts, whole, tolerance = 0) {
+      const list = Array.isArray(parts) ? parts : [];
+      const allFinite = list.every((part) => typeof part === "number" && Number.isFinite(part));
+      const sum = allFinite ? list.reduce((total, part) => total + part, 0) : Number.NaN;
+      const ok = allFinite && typeof whole === "number" && Number.isFinite(whole) && Math.abs(sum - whole) <= tolerance;
+      record(label, ok, ok ? undefined : {
+        sum: Number.isFinite(sum) ? Number(sum.toFixed(6)) : null,
+        whole,
+        tolerance,
+        parts: list.slice(0, 20),
+        ...(allFinite ? {} : { reason: "whole and every part must be finite numbers" }),
+      });
+      return ok;
+    },
     skip(label, reason) {
       checks.push({ area: current, label, pass: null, skipped: true, reason });
       console.log(`SKIP  ${label}${reason ? ` -> ${reason}` : ""}`);
@@ -259,4 +279,204 @@ export async function bench(client, path, { method = "GET", samples = 15, body, 
     p95Ms: round(p95(times)),
     maxMs: round(Math.max(...times)),
   };
+}
+
+/**
+ * Run thunks concurrently and return every outcome in order. This is the
+ * shape a race probe needs: two writes at once, then assert exactly one
+ * winner. A rejected thunk is reported, never thrown, so the caller judges
+ * each slot instead of losing the whole batch to the first failure.
+ */
+export async function concurrent(tasks) {
+  return Promise.allSettled((tasks ?? []).map((task) => (typeof task === "function" ? task() : task)));
+}
+
+/**
+ * Walk a paginated list endpoint and collect every row.
+ *
+ *   const page = await collectPages(client, "/api/items", { pageSize: 50 });
+ *   suite.check("no row appears twice across pages", page.duplicates.length === 0, page.duplicates);
+ *   suite.check("the walk collected the declared total", page.items.length === page.declaredTotal, page.declaredTotal);
+ *
+ * Stops on an empty page, on a short page (when `pageSize` is set), when the
+ * declared total is reached, or at `maxPages` (`truncated: true`). Duplicate
+ * ids are collected, not thrown, because a duplicate row is a product
+ * finding the report must name. Any client with a `call` method works, which
+ * keeps the helper unit-testable without a server.
+ */
+export async function collectPages(client, path, options = {}) {
+  const {
+    pageParam = "page",
+    sizeParam = "limit",
+    pageSize,
+    startPage = 1,
+    maxPages = 200,
+    itemsOf = (body) => (Array.isArray(body) ? body : body?.items ?? body?.data ?? body?.rows ?? []),
+    totalOf = (body) => body?.total ?? body?.count ?? body?.pagination?.total ?? body?.meta?.total,
+    idOf = (item) => item?.id,
+  } = options;
+  const separator = path.includes("?") ? "&" : "?";
+  const items = [];
+  const pages = [];
+  const seen = new Map();
+  const duplicates = new Set();
+  let declaredTotal;
+  let truncated = false;
+
+  for (let page = startPage; page < startPage + maxPages; page += 1) {
+    const size = pageSize === undefined ? "" : `${sizeParam}=${encodeURIComponent(pageSize)}&`;
+    const result = await client.call("GET", `${path}${separator}${size}${pageParam}=${page}`);
+    if (result.status !== 200) throw new Error(`collectPages: GET page ${page} returned ${result.status}`);
+    const rows = itemsOf(result.body) ?? [];
+    if (!Array.isArray(rows)) throw new Error(`collectPages: page ${page} did not yield a list`);
+    const total = totalOf(result.body);
+    if (typeof total === "number" && Number.isFinite(total)) declaredTotal = total;
+    pages.push({ page, count: rows.length });
+    for (const row of rows) {
+      const id = idOf(row);
+      if (id !== undefined && id !== null) {
+        const key = String(id);
+        if (seen.has(key)) duplicates.add(id);
+        seen.set(key, (seen.get(key) ?? 0) + 1);
+      }
+      items.push(row);
+    }
+    if (rows.length === 0) break;
+    if (declaredTotal !== undefined && seen.size >= declaredTotal) break;
+    if (pageSize !== undefined && rows.length < pageSize) break;
+    if (page === startPage + maxPages - 1) truncated = true;
+  }
+
+  return {
+    items,
+    pages,
+    declaredTotal,
+    uniqueCount: seen.size,
+    duplicates: [...duplicates],
+    truncated,
+    complete: !truncated,
+  };
+}
+
+/**
+ * Collect server-sent events from a full URL until the stream ends, the
+ * timeout fires, or `maxEvents` arrive. Frames are normalised to
+ * `{ event, id, data, json }`; `json` is the parsed body when it parses,
+ * otherwise undefined and the raw text stays in `data`. Comment lines and
+ * keep-alive pings are skipped. On timeout the promise rejects with the
+ * partial list attached as `error.events`, so a stream that stalls is
+ * evidence, not a hang.
+ */
+export async function collectSse(url, { headers = {}, timeoutMs = 10000, maxEvents = Number.POSITIVE_INFINITY } = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const events = [];
+  try {
+    const response = await fetch(url, { headers: { accept: "text/event-stream", ...headers }, signal: controller.signal });
+    if (!response.ok) throw new Error(`collectSse: ${url} returned ${response.status}`);
+    if (!response.body) throw new Error("collectSse: response has no body stream");
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    const dispatch = (frame) => {
+      const event = { event: "message", id: undefined, data: "" };
+      const dataLines = [];
+      for (const line of frame.split("\n")) {
+        if (line.startsWith(":")) continue;
+        const field = line.split(":", 1)[0];
+        const value = line.slice(field.length + 1).replace(/^ /, "");
+        if (field === "data") dataLines.push(value);
+        else if (field === "event") event.event = value;
+        else if (field === "id") event.id = value;
+      }
+      if (dataLines.length === 0 && event.id === undefined) return;
+      event.data = dataLines.join("\n");
+      try {
+        event.json = JSON.parse(event.data);
+      } catch {
+        event.json = undefined;
+      }
+      events.push(event);
+    };
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true }).replaceAll("\r\n", "\n").replaceAll("\r", "\n");
+      let boundary = buffer.indexOf("\n\n");
+      while (boundary >= 0) {
+        dispatch(buffer.slice(0, boundary));
+        buffer = buffer.slice(boundary + 2);
+        if (events.length >= maxEvents) {
+          await reader.cancel().catch(() => {});
+          return events;
+        }
+        boundary = buffer.indexOf("\n\n");
+      }
+    }
+    if (buffer.trim() !== "") dispatch(buffer);
+    return events;
+  } catch (error) {
+    if (controller.signal.aborted) {
+      const timeout = new Error(`collectSse: timed out after ${timeoutMs} ms with ${events.length} event(s)`);
+      timeout.events = events;
+      timeout.cause = error;
+      throw timeout;
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Collect WebSocket messages from a full `ws://`/`wss://` URL until the
+ * socket closes, the timeout fires, or `maxEvents` arrive. String messages
+ * are JSON-parsed when possible (`{ data, json }`); binary frames are
+ * reported as `{ data: "[binary N bytes]" }` because raw bytes are not
+ * evidence a report can carry. On timeout the promise rejects with the
+ * partial list attached as `error.events`.
+ */
+export async function collectWs(url, { timeoutMs = 10000, maxEvents = Number.POSITIVE_INFINITY, protocols = undefined } = {}) {
+  if (typeof WebSocket === "undefined") throw new Error("collectWs: global WebSocket is unavailable (Node 22+)");
+  const events = [];
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const socket = new WebSocket(url, protocols);
+    const finish = (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        socket.close();
+      } catch {
+        // already closed
+      }
+      if (error) {
+        error.events = events;
+        reject(error);
+      } else {
+        resolve(events);
+      }
+    };
+    const timer = setTimeout(() => finish(new Error(`collectWs: timed out after ${timeoutMs} ms with ${events.length} message(s)`)), timeoutMs);
+    socket.addEventListener("message", (message) => {
+      const raw = message.data;
+      const event = { data: raw, json: undefined };
+      if (typeof raw === "string") {
+        try {
+          event.json = JSON.parse(raw);
+        } catch {
+          event.json = undefined;
+        }
+      } else if (raw instanceof ArrayBuffer) {
+        event.data = `[binary ${raw.byteLength} bytes]`;
+      } else if (Array.isArray(raw)) {
+        event.data = `[binary ${raw.reduce((total, chunk) => total + (chunk?.byteLength ?? 0), 0)} bytes]`;
+      }
+      events.push(event);
+      if (events.length >= maxEvents) finish(null);
+    });
+    socket.addEventListener("close", () => finish(null));
+    socket.addEventListener("error", () => finish(new Error(`collectWs: socket error after ${events.length} message(s)`)));
+  });
 }

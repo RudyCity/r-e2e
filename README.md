@@ -32,6 +32,7 @@ A page that renders is not a correct ledger. A green happy path is not a release
 | Stability | `stability.mjs` | a probe repeated with the dataset reset, no flaky check | `tmp/e2e/stability.json` |
 | Database | `db-integrity.mjs` | orphans, duplicates, counters, totals | `tmp/e2e/db.json` |
 | Contract | `openapi-check.mjs` | recorded shapes against a published spec | console |
+| Security headers | `security-headers.mjs` | CSP, clickjacking, nosniff, HSTS, cookie flags on the checked responses | `tmp/e2e/security-headers.json` |
 | Report | `build-report.mjs` | Markdown, HTML, and PDF, with ledger and image gates | `docs/e2e-report-*.{md,html,pdf}` |
 | Self-test | `selftest.mjs` + canary | every helper and every gate, including deliberate failures | console |
 | Scanner | `scan-sensitive.mjs` | secrets, personal data, absolute paths, with a reasoned allowlist | console + JSON |
@@ -56,6 +57,12 @@ cp .agents/skills/r-e2e/templates/PROJECT.md  .e2e/PROJECT.md
 cp .agents/skills/r-e2e/templates/routes.json .e2e/routes.json
 cp .agents/skills/r-e2e/templates/run.json    .e2e/run.json
 cp .agents/skills/r-e2e/templates/freeze.json .e2e/freeze.json
+```
+
+Or scaffold the whole adapter at once — existing files are skipped, never overwritten, unless `--force` is passed:
+
+```bash
+node scripts/init.mjs
 ```
 
 Fill the adapter with names of environment variables, never values. Then export the credentials the adapter names:
@@ -141,6 +148,10 @@ node .agents/skills/r-e2e/scripts/a11y.mjs --base "$E2E_BASE_URL" \
 node .agents/skills/r-e2e/scripts/stability.mjs --repeat 5 \
   --before "node scripts/reset-edge-copy.mjs" \
   --evidence "tmp/stability/run-{i}.json" -- node scripts/e2e-edge.mjs
+
+# security headers and cookie flags on the checked responses
+node .agents/skills/r-e2e/scripts/security-headers.mjs \
+  --config .e2e/security-headers.json --out tmp/e2e/security-headers.json
 
 # database and contract checks
 node .agents/skills/r-e2e/scripts/db-integrity.mjs \
@@ -247,6 +258,7 @@ templates/
   growth.json            base and amplified measurement
   scan-allow.json        documented scanner exemptions
   db-checks.json         database integrity checks
+  security-headers.json  required response headers and cookie flags
 fixtures/canary/         a tiny app with known defects; proves every gate fails
 scripts/
   lib/browser.mjs        Chrome launch, CDP page session, emulation, interception
@@ -272,6 +284,8 @@ scripts/
   openapi-check.mjs      validate shapes against an OpenAPI document
   webhook-capture.mjs    receive and inspect an outgoing webhook
   smtp-capture.mjs       receive outgoing email with a local SMTP sink
+  security-headers.mjs   CSP, clickjacking, nosniff, HSTS, cookie flags
+  init.mjs               scaffold .e2e/ from templates, never overwriting
   build-report.mjs       Markdown, HTML, and PDF with ledger and provenance gates
   scan-sensitive.mjs     secret, personal-data, and absolute-path scanner
   selftest.mjs           dependency-free test of the helpers and canary gates
@@ -280,7 +294,7 @@ scripts/
 
 ## Versioning
 
-Releases are semver tags. `1.5.0` replaced the browser daemon with the Chrome DevTools engine, added the ordered pass, freeze, accessibility and growth gates, made the state audit use request interception, added visual masks and dataset identity, gave the scanner a reasoned allowlist, made the report builder enforce the ledger and render the PDF, and added the canary fixtures. `1.5.1` is this README, `touchExclude` for keyboard-only controls, background server logs written straight to disk, and the removal of the retired proxy helper. The changelog lives in the release notes; the method lives in `SKILL.md`.
+Releases are semver tags. `1.5.0` replaced the browser daemon with the Chrome DevTools engine, added the ordered pass, freeze, accessibility and growth gates, made the state audit use request interception, added visual masks and dataset identity, gave the scanner a reasoned allowlist, made the report builder enforce the ledger and render the PDF, and added the canary fixtures. `1.5.1` is this README, `touchExclude` for keyboard-only controls, background server logs written straight to disk, and the removal of the retired proxy helper. `1.6.0` turns the documented pagination, concurrency, invariant, and real-time probes into runner helpers (`collectPages`, `concurrent`, `suite.invariant`, `collectSse`, `collectWs`), adds the `security-headers.mjs` gate for response headers and cookie flags, and adds `init.mjs` to scaffold the adapter without overwriting hand-edited files. The changelog lives in the release notes; the method lives in `SKILL.md`.
 
 ## License
 

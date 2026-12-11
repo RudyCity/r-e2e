@@ -65,6 +65,25 @@ Before publishing a report:
 
 The scanner is a net, not a guarantee. Read the diff.
 
+## Security headers gate
+
+A page can render perfectly while sending no Content-Security-Policy, allowing itself to be framed by anyone, and setting a session cookie without HttpOnly. `scripts/security-headers.mjs` makes those response properties a release gate:
+
+```bash
+node scripts/security-headers.mjs --config .e2e/security-headers.json \
+  --out tmp/e2e/security-headers.json
+```
+
+The config names the responses to check (the home page, the login response, an API route) and what each must carry: CSP (with optional required directives), a clickjacking defence (`X-Frame-Options` DENY/SAMEORIGIN or CSP `frame-ancestors`), `nosniff`, referrer and permissions policy, HSTS, and forbidden leak headers such as `x-powered-by`. Every `Set-Cookie` on a checked response must carry the adapter's flags: HttpOnly (unless the cookie is named in `allowHttpOnly`, with a reason), a SameSite value, and Secure.
+
+Three judgement calls are built in, and the evidence records them as skips rather than hiding them:
+
+- HSTS and the cookie Secure flag are required automatically only when the base URL is https. Over plain http browsers reject Secure cookies, so the check is skipped and reported as skipped; probe a production-like https copy when those flags must be proven.
+- `SameSite=None` without Secure always fails, on any scheme.
+- Redirects are not followed. A login that answers 302 is checked as that 302, headers and cookie included, which is the response that matters.
+
+Cookie values are never printed or written to the evidence file; only names and flags. Request bodies in the config may reference environment variables with `{ "env": "NAME" }`, resolved at runtime like the shape manifest.
+
 ## Scanner patterns
 
 `scripts/scan-sensitive.mjs` flags:

@@ -30,6 +30,19 @@ export function startCanary(port = 0) {
       // A joined voter/candidate pair: a privacy probe must refuse this shape.
       return send(200, { voter: { id: 7, name: "Canary Voter" }, candidate: { id: 3, name: "Canary Candidate" } });
     }
+    if (request.url === "/secure" || request.url === "/bad-cookie") {
+      response.writeHead(200, {
+        "content-type": "application/json",
+        "content-security-policy": "default-src 'self'",
+        "x-frame-options": "DENY",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "no-referrer",
+        "permissions-policy": "camera=(), microphone=()",
+        "set-cookie": request.url === "/secure" ? "sid=abc; Path=/; HttpOnly; SameSite=Lax" : "bare=abc; Path=/",
+      });
+      response.end(JSON.stringify({ ok: true }));
+      return;
+    }
     if (request.url === "/api/health") return send(200, { ok: true });
     if (request.url === "/" || request.url === "/page") return send(200, page, "text/html");
     return send(404, { error: "not found" });
