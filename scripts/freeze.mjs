@@ -9,8 +9,13 @@
 // HEAD when the tree is a checkout. A run that starts from a freeze and finds a
 // different hash later was measured while the tree was moving.
 //
-// Screenshot check: every image in --shots must be newer than the freeze. A
-// gallery captured before the code was frozen does not describe the build.
+// Screenshot check: every image in --shots (searched recursively) must be
+// newer than the freeze being compared against. A gallery captured before
+// the code was frozen does not describe the build. An empty shots directory
+// fails unless --allow-empty-shots is given: zero images checked is not a
+// pass. With --compare, the previous manifest is read before the new one is
+// written, so comparing against the default out path compares the tree with
+// the freeze that was actually taken, not with itself.
 //
 // Config (optional):
 //   {
@@ -36,6 +41,7 @@ function parseArgs(argv) {
     json: "",
     failOnChange: false,
     allowStaleShots: false,
+    allowEmptyShots: false,
   };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -48,8 +54,9 @@ function parseArgs(argv) {
     else if (arg === "--json") args.json = next();
     else if (arg === "--fail-on-change") args.failOnChange = true;
     else if (arg === "--allow-stale-shots") args.allowStaleShots = true;
+    else if (arg === "--allow-empty-shots") args.allowEmptyShots = true;
     else if (arg === "--help" || arg === "-h") {
-      console.log("usage: node scripts/freeze.mjs [--root .] [--config .e2e/freeze.json] [--out file] [--compare previous.json] [--shots dir] [--fail-on-change] [--allow-stale-shots]");
+      console.log("usage: node scripts/freeze.mjs [--root .] [--config .e2e/freeze.json] [--out file] [--compare previous.json] [--shots dir] [--fail-on-change] [--allow-stale-shots] [--allow-empty-shots]");
       process.exit(0);
     }
   }
@@ -108,6 +115,18 @@ function walk(root, dir, exclude, files) {
   }
 }
 
+function collectImages(dir, base, out = []) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isSymbolicLink()) continue;
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) collectImages(full, base, out);
+    else if (entry.isFile() && /\.(png|jpe?g|webp|gif|avif)$/i.test(entry.name)) {
+      out.push({ name: entry.name, rel: relative(base, full).replaceAll("\\", "/"), mtime: statSync(full).mtimeMs });
+    }
+  }
+  return out;
+}
+
 function hashFile(path) {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
 }
@@ -120,6 +139,10 @@ function gitHead(root) {
 
 const args = parseArgs(process.argv.slice(2));
 const root = resolve(args.root);
+// Read the previous manifest before the new one overwrites it. Comparing
+// against the default out path must compare with the freeze that was taken,
+// not with the file this run just wrote.
+const before = args.compare ? JSON.parse(readFileSync(resolve(args.compare), "utf8")) : null;
 const config = loadConfig(resolve(args.config));
 const files = new Set();
 collect(root, config.include, config.exclude, files);
@@ -147,18 +170,26 @@ let failed = false;
 
 if (args.shots) {
   const shotsDir = resolve(args.shots);
+  // With --compare the gallery must be newer than the freeze that was taken,
+  // not newer than this verification run.
+  const reference = before ?? manifest;
+  const frozenAt = Date.parse(reference.generatedAt);
   if (!existsSync(shotsDir)) {
     console.log(`FAIL  shots directory not found: ${shotsDir}`);
     failed = true;
+  } else if (!Number.isFinite(frozenAt)) {
+    console.log(`FAIL  freeze manifest has no valid generatedAt: ${reference.generatedAt}`);
+    failed = true;
   } else {
-    const frozenAt = Date.parse(manifest.generatedAt);
-    const images = readdirSync(shotsDir, { withFileTypes: true })
-      .filter((entry) => entry.isFile() && /\.(png|jpe?g|webp|gif)$/i.test(entry.name))
-      .map((entry) => ({ name: entry.name, mtime: statSync(join(shotsDir, entry.name)).mtimeMs }));
+    const images = collectImages(shotsDir, shotsDir);
     const stale = images.filter((image) => image.mtime < frozenAt);
-    console.log(`screenshots: ${images.length} checked against the freeze`);
+    console.log(`screenshots: ${images.length} checked against the freeze (${reference.generatedAt})`);
+    if (images.length === 0 && !args.allowEmptyShots) {
+      console.log("FAIL  shots directory contains no images; an empty gallery cannot describe the frozen tree (or pass --allow-empty-shots)");
+      failed = true;
+    }
     if (stale.length > 0) {
-      for (const image of stale.slice(0, 5)) console.log(`STALE  ${image.name}  ${new Date(image.mtime).toISOString()} < ${manifest.generatedAt}`);
+      for (const image of stale.slice(0, 20)) console.log(`STALE  ${image.rel}  ${new Date(image.mtime).toISOString()} < ${reference.generatedAt}`);
       console.log(`${stale.length} screenshot(s) older than the freeze; retake them after the code stops moving`);
       if (!args.allowStaleShots) failed = true;
     }
@@ -166,7 +197,6 @@ if (args.shots) {
 }
 
 if (args.compare) {
-  const before = JSON.parse(readFileSync(resolve(args.compare), "utf8"));
   const beforeFiles = before.files ?? {};
   const added = Object.keys(hashes).filter((rel) => !(rel in beforeFiles));
   const removed = Object.keys(beforeFiles).filter((rel) => !(rel in hashes));

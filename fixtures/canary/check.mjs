@@ -8,7 +8,7 @@
 // as SKIP, not as a pass.
 
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -168,7 +168,25 @@ try {
   const coverage = node([join(scripts, "check-coverage.mjs"), "--evidence", join(work, "coverage-evidence.json"), "--coverage", join(work, "coverage.json")]);
   result("coverage gate rejects a shrunken matrix", coverage.status === 1 && coverage.out.includes("missing") && coverage.out.includes("baseline"), coverage.out.slice(-300));
 
-  // 10. Browser gates, only when Chrome exists.
+  // 10. Gallery gate: a screenshot older than the freeze fails; removing
+  // it leaves a gallery the gate accepts.
+  mkdirSync(join(work, "gallery", "shots"), { recursive: true });
+  mkdirSync(join(work, "gallery", "tree"), { recursive: true });
+  writeFileSync(join(work, "gallery", "tree", "a.txt"), "one");
+  writeFileSync(join(work, "gallery", "freeze-config.json"), JSON.stringify({ include: ["tree"], exclude: [] }));
+  node([join(scripts, "freeze.mjs"), "--root", join(work, "gallery"), "--config", join(work, "gallery", "freeze-config.json"), "--out", join(work, "gallery", "freeze.json")]);
+  const galleryManifest = JSON.parse(readFileSync(join(work, "gallery", "freeze.json"), "utf8"));
+  writeFileSync(join(work, "gallery", "shots", "old.png"), "x");
+  const oldShotAt = new Date(Date.parse(galleryManifest.generatedAt) - 3600000);
+  utimesSync(join(work, "gallery", "shots", "old.png"), oldShotAt, oldShotAt);
+  writeFileSync(join(work, "gallery", "shots", "fresh.png"), "x");
+  const staleGallery = node([join(scripts, "check-gallery.mjs"), "--freeze", join(work, "gallery", "freeze.json"), "--shots", join(work, "gallery", "shots")]);
+  result("gallery gate rejects a screenshot older than the freeze", staleGallery.status === 1 && staleGallery.out.includes("old.png"), staleGallery.out.slice(-200));
+  rmSync(join(work, "gallery", "shots", "old.png"));
+  const freshGallery = node([join(scripts, "check-gallery.mjs"), "--freeze", join(work, "gallery", "freeze.json"), "--shots", join(work, "gallery", "shots")]);
+  result("gallery gate accepts screenshots newer than the freeze", freshGallery.status === 0, freshGallery.out.slice(-200));
+
+  // 11. Browser gates, only when Chrome exists.
   if (!chrome()) {
     skippedGate("sweep flags an unnamed control", "Chrome not available");
     skippedGate("a11y flags low contrast and reflow", "Chrome not available");

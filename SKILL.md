@@ -2,7 +2,7 @@
 name: r-e2e
 description: "Universal end-to-end verification for a running web app. Use whenever the user asks to test every feature end to end, run a full release check, verify a whole user journey from empty state to a published result, hunt bugs and bottlenecks, produce a screenshot report, or prove a build is ready for handover. Works for any stack because it reads a project adapter for the start commands, roles, routes, critical flows, and data policy, then runs an API matrix, destructive probes on database copies, a browser and mobile sweep, a performance pass, and a written report."
 whenToUse: "Use for end-to-end testing, release verification, full-feature acceptance, regression across a user journey, bug and bottleneck hunting, screenshot evidence, or a pre-handover quality gate on any web application."
-version: 1.7.0
+version: 1.8.0
 ---
 
 # r-e2e: universal end-to-end verification
@@ -29,6 +29,7 @@ A pass is only a pass when a command or a measurement produced it. The report mu
 14. Database checks from `scripts/db-integrity.mjs` and an OpenAPI check from `scripts/openapi-check.mjs` when the project has those contracts.
 15. A security-headers verdict from `scripts/security-headers.mjs`: CSP, clickjacking protection, nosniff, referrer and permissions policy, HSTS where the base URL is https, forbidden leak headers, and the flags on every cookie the checked responses set. Cookie values are never recorded.
 16. A coverage verdict from `scripts/check-coverage.mjs`: every area the adapter declares is present with at least its declared checks, and the total is not below the baseline. A green matrix over fewer checks is a skipped block, not a pass.
+17. A gallery verdict from `scripts/check-gallery.mjs`: every screenshot in the gallery (searched recursively) is newer than the freeze manifest, and the gallery is not empty or below the adapter's minimum count. The manifest is read, never rewritten, so the check runs in CI as its own step.
 
 ## Read the project adapter first
 
@@ -131,7 +132,11 @@ A sweep with `--baseline` also fails on a route that used to pass, a new console
    node scripts/freeze.mjs --root . --config .e2e/freeze.json --out tmp/e2e/freeze.json
    ```
 
-   The manifest holds a sha256 per source file, one tree hash, and the git HEAD. At the end of the run, compare the current tree with it; a different hash means the evidence was captured while the tree moved.
+   The manifest holds a sha256 per source file, one tree hash, and the git HEAD. At the end of the run, compare the current tree with it; a different hash means the evidence was captured while the tree moved. With `--compare`, the previous manifest is read before the new one is written, and `--shots` are checked against that earlier freeze — never against the verification run itself. The same gallery check runs standalone against the saved manifest:
+
+   ```bash
+   node scripts/check-gallery.mjs --freeze tmp/e2e/freeze.json --shots docs/screenshots/<run> --json tmp/e2e/gallery.json
+   ```
 3. Run the adapter's typecheck and build. A failing build is the first finding, not a reason to skip the browser pass.
 4. Start the app. Confirm the health endpoint and the web entry both answer. If only one address family answers (IPv6 `localhost` but not `127.0.0.1`), fix the probe base or the server binding before blaming the app; the browser engine already swaps `localhost` and `127.0.0.1` once and prints a warning.
 5. Reset to the baseline dataset only when no screenshot session is in progress.
@@ -370,7 +375,7 @@ It starts a local fixture server, exercises the runner, the comparison, the repo
 - `scripts/visual-diff.mjs`: masked pixel diff with a dataset-identity guard.
 - `scripts/state-audit.mjs`: force loading, empty, and error responses through Fetch interception.
 - `scripts/a11y.mjs`: contrast, focus order, 320px reflow, reduced motion.
-- `scripts/freeze.mjs`: tree hash, git HEAD, stale screenshot check.
+- `scripts/freeze.mjs`: tree hash, git HEAD, stale screenshot check (against the compared freeze, recursive, empty gallery fails).
 - `scripts/run.mjs`: ordered pass with background servers, evidence expectations, and a manifest.
 - `scripts/stability.mjs`: repeat a command, with optional dataset reset hooks, and report flaky checks.
 - `scripts/crawl.mjs`: discover same-origin routes and build a sweep list.
@@ -380,6 +385,7 @@ It starts a local fixture server, exercises the runner, the comparison, the repo
 - `scripts/smtp-capture.mjs`: receive outgoing email with a minimal local SMTP sink.
 - `scripts/security-headers.mjs`: CSP, clickjacking, nosniff, referrer/permissions policy, HSTS, forbidden headers, and cookie flags from the adapter.
 - `scripts/check-coverage.mjs`: fail when a declared area is missing, below its minimum, undeclared in the adapter, or the total shrinks below the baseline.
+- `scripts/check-gallery.mjs`: fail when a gallery image (recursive) is older than the freeze manifest, or the gallery is empty/below the minimum count; reads the manifest, never rewrites it.
 - `scripts/init.mjs`: scaffold `.e2e/` from the templates without overwriting hand-edited adapter files.
 - `scripts/build-report.mjs`: Markdown, HTML, and PDF with ledger, freeze, and image gates.
 - `scripts/scan-sensitive.mjs`: local scanner for secrets, personal data, and absolute paths, with a reasoned allowlist.

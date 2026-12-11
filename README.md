@@ -19,6 +19,7 @@ A page that renders is not a correct ledger. A green happy path is not a release
 | Gate | Command | What it proves | Evidence |
 | --- | --- | --- | --- |
 | Freeze | `freeze.mjs` | the evidence covers one source tree, not a moving one | `tmp/e2e/freeze.json` |
+| Gallery | `check-gallery.mjs` | every gallery image (recursive) is newer than the freeze; gallery not empty | `tmp/e2e/gallery.json` |
 | Ordered pass | `run.mjs` | every step ran in order, servers came up, evidence totals match | `tmp/e2e/run-manifest.json` |
 | API matrix | your `scripts/e2e-*.mjs` | the domain lifecycle, refusals, invariants, role boundaries | `tmp/e2e/hasil.json` |
 | Permissions | `permission-matrix.mjs` | every route as every role, expected versus observed | `tmp/e2e/permissions.json` |
@@ -91,7 +92,13 @@ node .agents/skills/r-e2e/scripts/freeze.mjs \
   --root . --config .e2e/freeze.json --out tmp/e2e/freeze.json
 ```
 
-The manifest records a sha256 per source file, one tree hash, and the git HEAD. At the end of the run, comparing the current tree with it proves the evidence was not captured while the tree moved.
+The manifest records a sha256 per source file, one tree hash, and the git HEAD. At the end of the run, comparing the current tree with it proves the evidence was not captured while the tree moved. `--compare` reads the previous manifest before the new one is written, so comparing against the default out path still compares with the freeze that was taken. The gallery check also runs standalone against the saved manifest, without rewriting it:
+
+```bash
+node .agents/skills/r-e2e/scripts/check-gallery.mjs \
+  --freeze tmp/e2e/freeze.json --shots docs/screenshots/run-01 \
+  --json tmp/e2e/gallery.json
+```
 
 ### 2. Run the ordered pass
 
@@ -280,6 +287,7 @@ scripts/
   state-audit.mjs        loading, empty, and error states via Fetch interception
   a11y.mjs               contrast, focus order, 320px reflow, reduced motion
   freeze.mjs             tree hash, git HEAD, stale screenshot check
+  check-gallery.mjs      gallery newer than the freeze, recursive, non-empty
   run.mjs                ordered pass with background servers and a manifest
   stability.mjs          repeat a command, optional reset hooks, flaky report
   growth.mjs             base vs amplified measurement and budget projection
@@ -301,7 +309,7 @@ scripts/
 
 ## Versioning
 
-Releases are semver tags. `1.5.0` replaced the browser daemon with the Chrome DevTools engine, added the ordered pass, freeze, accessibility and growth gates, made the state audit use request interception, added visual masks and dataset identity, gave the scanner a reasoned allowlist, made the report builder enforce the ledger and render the PDF, and added the canary fixtures. `1.5.1` is this README, `touchExclude` for keyboard-only controls, background server logs written straight to disk, and the removal of the retired proxy helper. `1.6.0` turns the documented pagination, concurrency, invariant, and real-time probes into runner helpers (`collectPages`, `concurrent`, `suite.invariant`, `collectSse`, `collectWs`), adds the `security-headers.mjs` gate for response headers and cookie flags, and adds `init.mjs` to scaffold the adapter without overwriting hand-edited files. `1.7.0` adds `check-coverage.mjs`: the coverage file SKILL.md always required is now a runnable gate, so a matrix that shrank below its baseline or lost an area fails even when every remaining check passes. The changelog lives in the release notes; the method lives in `SKILL.md`.
+Releases are semver tags. `1.5.0` replaced the browser daemon with the Chrome DevTools engine, added the ordered pass, freeze, accessibility and growth gates, made the state audit use request interception, added visual masks and dataset identity, gave the scanner a reasoned allowlist, made the report builder enforce the ledger and render the PDF, and added the canary fixtures. `1.5.1` is this README, `touchExclude` for keyboard-only controls, background server logs written straight to disk, and the removal of the retired proxy helper. `1.6.0` turns the documented pagination, concurrency, invariant, and real-time probes into runner helpers (`collectPages`, `concurrent`, `suite.invariant`, `collectSse`, `collectWs`), adds the `security-headers.mjs` gate for response headers and cookie flags, and adds `init.mjs` to scaffold the adapter without overwriting hand-edited files. `1.7.0` adds `check-coverage.mjs`: the coverage file SKILL.md always required is now a runnable gate, so a matrix that shrank below its baseline or lost an area fails even when every remaining check passes. `1.8.0` fixes freeze provenance (the compared manifest is now read before it is overwritten, shots are checked against the earlier freeze recursively, and an empty gallery fails) and adds `check-gallery.mjs` as a standalone CI gate against the saved manifest. The changelog lives in the release notes; the method lives in `SKILL.md`.
 
 ## License
 

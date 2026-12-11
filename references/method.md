@@ -209,8 +209,8 @@ node scripts/freeze.mjs --root . --config .e2e/freeze.json --out tmp/e2e/freeze.
 
 The manifest records a sha256 per source file, one tree hash, and the git HEAD when there is a checkout. Two uses:
 
-- After the run, compare the current tree with the manifest. A different hash means the evidence was captured while the tree moved, which invalidates the run.
-- Check the gallery against the manifest: a screenshot older than the freeze does not describe the frozen tree. The report builder refuses that gallery unless the adapter says otherwise.
+- After the run, compare the current tree with the manifest. A different hash means the evidence was captured while the tree moved, which invalidates the run. With `--compare`, the previous manifest is read before the new one is written — comparing against the default out path must not read back the file this run just produced, or every tree would compare equal to itself.
+- Check the gallery against the manifest: a screenshot older than the freeze does not describe the frozen tree. The report builder refuses that gallery unless the adapter says otherwise. The same check runs standalone with `check-gallery.mjs`, which reads the saved manifest without rewriting it, searches the gallery recursively, and fails an empty gallery instead of passing on zero images. `freeze.mjs --shots` checks against the compared freeze when `--compare` is given, not against the verification run.
 
 Data, build output, reports, and screenshots are excluded from the hash; they change during a run by design.
 

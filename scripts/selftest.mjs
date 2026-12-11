@@ -5,7 +5,7 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -504,6 +504,54 @@ try {
   );
   const runAllow = node([join(here, "run.mjs"), "--config", join(work, "run-allow.json"), "--out", join(work, "run-allow-manifest.json")]);
   check("run continues past an allowFailure step", runAllow.status === 0, runAllow.out.slice(-200));
+
+  // -------------------------------------------------------------- freeze
+  const freezeRoot = join(work, "freeze-root");
+  mkdirSync(join(freezeRoot, "tree"), { recursive: true });
+  mkdirSync(join(freezeRoot, "shots", "nested"), { recursive: true });
+  mkdirSync(join(freezeRoot, "empty-shots"), { recursive: true });
+  writeFileSync(join(freezeRoot, "tree", "a.txt"), "one");
+  writeFileSync(join(freezeRoot, "freeze-config.json"), JSON.stringify({ include: ["tree"], exclude: [] }));
+  const freezeRun = (extra) => node([join(here, "freeze.mjs"), "--root", freezeRoot, "--config", join(freezeRoot, "freeze-config.json"), ...extra]);
+  freezeRun(["--out", join(freezeRoot, "freeze.json")]);
+  writeFileSync(join(freezeRoot, "tree", "a.txt"), "two");
+  const selfCompare = freezeRun(["--compare", join(freezeRoot, "freeze.json"), "--out", join(freezeRoot, "freeze.json"), "--fail-on-change"]);
+  check("freeze compares with the manifest taken earlier, not the file it just wrote", selfCompare.status === 1 && selfCompare.out.includes("MODIFIED"), selfCompare.out.slice(0, 300));
+  freezeRun(["--out", join(freezeRoot, "freeze2.json")]);
+  const frozenAt2 = Date.parse(JSON.parse(readFileSync(join(freezeRoot, "freeze2.json"), "utf8")).generatedAt);
+  writeFileSync(join(freezeRoot, "shots", "old.png"), "x");
+  const oldShot = new Date(frozenAt2 - 60000);
+  utimesSync(join(freezeRoot, "shots", "old.png"), oldShot, oldShot);
+  writeFileSync(join(freezeRoot, "shots", "nested", "fresh.png"), "x");
+  const freezeGallery = freezeRun(["--compare", join(freezeRoot, "freeze2.json"), "--out", join(freezeRoot, "freeze3.json"), "--shots", join(freezeRoot, "shots")]);
+  check("freeze flags only shots older than the compared freeze, recursively", freezeGallery.status === 1 && freezeGallery.out.includes("STALE") && freezeGallery.out.includes("old.png") && !freezeGallery.out.includes("fresh.png"), freezeGallery.out.slice(0, 400));
+  const emptyGallery = freezeRun(["--compare", join(freezeRoot, "freeze2.json"), "--out", join(freezeRoot, "freeze4.json"), "--shots", join(freezeRoot, "empty-shots")]);
+  check("freeze fails an empty gallery", emptyGallery.status === 1 && emptyGallery.out.includes("no images"), emptyGallery.out.slice(0, 300));
+  const emptyAllowed = freezeRun(["--compare", join(freezeRoot, "freeze2.json"), "--out", join(freezeRoot, "freeze5.json"), "--shots", join(freezeRoot, "empty-shots"), "--allow-empty-shots"]);
+  check("freeze allows an empty gallery only when asked", emptyAllowed.status === 0, emptyAllowed.out.slice(0, 300));
+
+  // ------------------------------------------------------------- gallery
+  const galleryRoot = join(work, "gallery-check");
+  mkdirSync(join(galleryRoot, "shots", "nested"), { recursive: true });
+  mkdirSync(join(galleryRoot, "fresh"), { recursive: true });
+  mkdirSync(join(galleryRoot, "empty"), { recursive: true });
+  const galleryFrozenAt = Date.now() - 3600000;
+  writeFileSync(join(galleryRoot, "freeze.json"), JSON.stringify({ generatedAt: new Date(galleryFrozenAt).toISOString(), treeHash: "abc123", fileCount: 2 }));
+  writeFileSync(join(galleryRoot, "shots", "nested", "stale.png"), "x");
+  const staleShot = new Date(galleryFrozenAt - 3600000);
+  utimesSync(join(galleryRoot, "shots", "nested", "stale.png"), staleShot, staleShot);
+  writeFileSync(join(galleryRoot, "fresh", "fresh.png"), "x");
+  const galleryRun = (extra) => node([join(here, "check-gallery.mjs"), "--freeze", join(galleryRoot, "freeze.json"), ...extra]);
+  const staleGallery = galleryRun(["--shots", join(galleryRoot, "shots")]);
+  check("check-gallery rejects a nested stale screenshot", staleGallery.status === 1 && staleGallery.out.includes("nested/stale.png"), staleGallery.out.slice(0, 300));
+  const shortGallery = galleryRun(["--shots", join(galleryRoot, "fresh"), "--min-count", "9"]);
+  check("check-gallery rejects a gallery below the minimum count", shortGallery.status === 1 && shortGallery.out.includes("below the minimum"), shortGallery.out.slice(0, 300));
+  const freshGallery = galleryRun(["--shots", join(galleryRoot, "fresh")]);
+  check("check-gallery passes a fresh gallery", freshGallery.status === 0 && freshGallery.out.includes("PASS"), freshGallery.out.slice(0, 300));
+  const emptyCheck = galleryRun(["--shots", join(galleryRoot, "empty")]);
+  check("check-gallery fails an empty gallery by default", emptyCheck.status === 1, emptyCheck.out.slice(0, 200));
+  const emptyCheckOk = galleryRun(["--shots", join(galleryRoot, "empty"), "--allow-empty"]);
+  check("check-gallery allows an empty gallery only when asked", emptyCheckOk.status === 0, emptyCheckOk.out.slice(0, 200));
 
   // ------------------------------------------------------------- canary
   const canaryPath = join(here, "..", "fixtures", "canary", "check.mjs");
