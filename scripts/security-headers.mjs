@@ -221,7 +221,9 @@ for (const check of checks) {
     method: check.method ?? "GET",
     redirect: "manual",
     signal: AbortSignal.timeout(args.timeout),
-    headers: { ...(check.headers ?? {}) },
+    // connection: close so no pooled keep-alive socket outlives the gate;
+    // a natural exit must not wait on the server's keep-alive timeout.
+    headers: { connection: "close", ...(check.headers ?? {}) },
   };
   if (check.body !== undefined) {
     init.headers["content-type"] = init.headers["content-type"] ?? "application/json";

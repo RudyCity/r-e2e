@@ -43,14 +43,31 @@ function nodeAsync(args) {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, args, { stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
+    let settled = false;
+    const done = (status) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ status, out });
+    };
+    // A hung child must fail its check, not hang the whole self-test (CI
+    // would sit in this step until the job timeout).
+    const timer = setTimeout(() => {
+      child.kill();
+      done(null);
+      out += "\n[killed after 90s timeout]";
+    }, 90000);
     child.stdout.on("data", (chunk) => {
       out += chunk;
     });
     child.stderr.on("data", (chunk) => {
       out += chunk;
     });
-    child.on("error", (error) => resolve({ status: null, out: `${out}${error.message}` }));
-    child.on("close", (status) => resolve({ status, out }));
+    child.on("error", (error) => {
+      out += error.message;
+      done(null);
+    });
+    child.on("close", (status) => done(status));
   });
 }
 
@@ -114,12 +131,20 @@ function wsTextFrame(text) {
   const payload = Buffer.from(text);
   return Buffer.concat([Buffer.from([0x81, payload.length]), payload]);
 }
+const upgradedSockets = new Set();
 server.on("upgrade", (request, socket) => {
   socket.on("error", () => {});
   if (request.url !== "/api/ws" || !request.headers["sec-websocket-key"]) {
     socket.destroy();
     return;
   }
+  upgradedSockets.add(socket);
+  socket.on("close", () => upgradedSockets.delete(socket));
+  // Consume the client's close frame and end our side; without this the
+  // upgraded socket stays ref'd after the checks pass and the process
+  // never drains its event loop on Linux.
+  socket.on("data", () => socket.end());
+  socket.on("end", () => socket.end());
   const accept = createHash("sha1").update(`${request.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
   socket.write([
     "HTTP/1.1 101 Switching Protocols",
@@ -627,6 +652,8 @@ try {
   check("scanner fails on a literal secret", leakScan.status === 1 && leakScan.out.includes("ERROR"), leakScan.out.slice(0, 300));
   check("scanner masks the value", !leakScan.out.includes(fakeToken) && !leakScan.out.includes("supersecret-value"));
 } finally {
+  for (const socket of upgradedSockets) socket.destroy();
+  server.closeAllConnections?.();
   server.close();
 }
 
