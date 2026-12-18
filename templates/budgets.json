@@ -1,5 +1,8 @@
 {
-  "$comment": "Copy to .e2e/budgets.json. Keys may be the evidence label with or without the bench: prefix, or the request path.",
+  "$comment": "Copy to .e2e/budgets.json. Keys may be the evidence label with or without the bench: prefix, or the request path. Benchmark at least 12 endpoints with 15 sequential samples each; adjust the breadth only with a written scope rationale.",
+  "minEndpoints": 12,
+  "minSamples": 15,
+  "requiredEndpoints": [],
   "default": {
     "p95Ms": 100,
     "maxMs": 500

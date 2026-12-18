@@ -1,5 +1,6 @@
 {
-  "$comment": "Base and amplified measurement of the same endpoints. Seed a copy with more rows, rerun the benchmark, then point scaled.evidence at it. Without it, growth.mjs projects linearly and labels the row projected.",
+  "$comment": "Base and amplified measurement of the same endpoints. Seed a disposable copy with more rows, verify its row counts, rerun the same benchmark, then point scaled.evidence at it. Set requireMeasured true to reject linear projections.",
+  "requireMeasured": true,
   "budgetP95Ms": 100,
   "growthRatio": 1.5,
   "factor": 10,

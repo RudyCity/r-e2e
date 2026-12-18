@@ -2,7 +2,7 @@
 name: r-e2e
 description: "Universal end-to-end verification for a running web app. Use whenever the user asks to test every feature end to end, run a full release check, verify a whole user journey from empty state to a published result, hunt bugs and bottlenecks, produce a screenshot report, or prove a build is ready for handover. Works for any stack because it reads a project adapter for the start commands, roles, routes, critical flows, and data policy, then runs an API matrix, destructive probes on database copies, a browser and mobile sweep, a performance pass, and a written report."
 whenToUse: "Use for end-to-end testing, release verification, full-feature acceptance, regression across a user journey, bug and bottleneck hunting, screenshot evidence, or a pre-handover quality gate on any web application."
-version: 1.8.1
+version: 1.9.0
 ---
 
 # r-e2e: universal end-to-end verification
@@ -30,6 +30,9 @@ A pass is only a pass when a command or a measurement produced it. The report mu
 15. A security-headers verdict from `scripts/security-headers.mjs`: CSP, clickjacking protection, nosniff, referrer and permissions policy, HSTS where the base URL is https, forbidden leak headers, and the flags on every cookie the checked responses set. Cookie values are never recorded.
 16. A coverage verdict from `scripts/check-coverage.mjs`: every area the adapter declares is present with at least its declared checks, and the total is not below the baseline. A green matrix over fewer checks is a skipped block, not a pass.
 17. A gallery verdict from `scripts/check-gallery.mjs`: every screenshot in the gallery (searched recursively) is newer than the freeze manifest, and the gallery is not empty or below the adapter's minimum count. The manifest is read, never rewritten, so the check runs in CI as its own step.
+18. A rendered-UI defect audit from `scripts/ui-audit.mjs`: broken assets, clipped text, covered controls, stuck loading markers, common runtime error text, mixed content, 5xx and failed requests.
+19. A semantic coverage verdict from `scripts/check-coverage.mjs`: every declared write action, business rule, boundary probe, performance minimum, and required run step has passing evidence. Use `scripts/check-steps.mjs` when a production build or typecheck must be proven after freeze.
+20. A complete feature verdict: every critical journey in `.e2e/coverage.json` has a passing `suite.feature(...)` assertion after the flow reaches its terminal outcome and the persisted state is re-read. A route rendering or an HTTP 200 alone is not feature evidence.
 
 ## Read the project adapter first
 
@@ -100,8 +103,12 @@ A sweep with `--baseline` also fails on a route that used to pass, a new console
 - any endpoint whose cost grows linearly with the whole table is a growth flag,
 - any projection above 250 ms at 10x the current data is a bottleneck to report,
 - a first-load bundle above 500 kB is reported, not ignored.
+- Take at least 15 sequential samples per endpoint; five samples are not enough for a defensible p95.
+- Declare a broad endpoint set in `.e2e/coverage.json` (template minimum: 12), and compare the same set on a verified disposable dataset at least 10x the baseline row count. Record `dataset: { label, rows }` in the matrix evidence via `createSuite({ dataset: { label, rows } })`; a staging dataset at its current size does not prove scale behaviour.
 
 **Fix scope.** Fix proven high and medium defects. A low or design-level defect may stay open with a recommendation when it is out of scope, but never leave a proven high open and never quietly downgrade one.
+
+**Required build steps.** A production build intentionally omitted because another agent is editing the tree is **not verified**. Record it as skipped/absent; do not mark it green or claim release readiness. Run `scripts/check-steps.mjs --manifest tmp/e2e/run-manifest.json --require typecheck,build --freeze tmp/e2e/freeze.json` after the tree is stable. It rejects skipped steps, allow-failure steps, failures, and steps that predate the freeze.
 
 **A regression gate.** When a previous run exists, `scripts/compare-runs.mjs` must report 0 regressions and no removed checks. A failed route that used to pass blocks the release even if the rest of the matrix is green.
 
@@ -110,6 +117,10 @@ A sweep with `--baseline` also fails on a route that used to pass, a new console
 **Response shapes.** `snapshot-shape.mjs --compare` must report 0 breaking changes. Additions are allowed and listed.
 
 **Budgets.** `check-budgets.mjs` must report 0 violations. A breach fails even when the endpoint answers correctly.
+
+**Semantic coverage.** Declare `features`, `writeActions`, `businessRules`, `probes`, `performance`, and `requiredSteps` in `.e2e/coverage.json`. For every `features` entry, execute the whole user journey from a clean starting state through its expected final state; re-read persisted state and verify visible UI where applicable, then use `suite.feature(name, ...)` for the final assertion. A route render or HTTP 200 alone is not enough. Other passing checks carry tags through `suite.action(entity, verb, ...)`, `suite.rule(name, ...)`, `suite.probe(kind, ...)`, or `suite.invariant(...)`. Missing feature journeys, create/edit/delete, webhook simulation, impersonation execution, billing/commission/payout/refund/quota/provisioning/signature/payment rules, race/rate-limit/destructive probes, endpoint breadth, samples, amplified evidence, or required build steps fail closed.
+
+**Rendered UI defects.** `ui-audit.mjs` supplements the route sweep by checking failed images/assets, clipped visible text, controls covered by another element, stuck loading markers, common fatal-error text, mixed content, and failed requests. Add product-specific loading/error selectors and intentional exceptions to the routes adapter; do not broadly ignore failures to get a green result.
 
 **Security headers.** `security-headers.mjs` must report 0 failures. A missing CSP, a missing clickjacking defence, a cookie without HttpOnly, or SameSite=None without Secure fails the gate even when the page renders and the login works. HSTS and the cookie Secure flag are skipped over plain http, where browsers reject them, and required automatically once the base URL is https.
 
@@ -270,6 +281,8 @@ Then enforce the adapter budgets:
 
 ```bash
 node scripts/check-budgets.mjs --evidence tmp/e2e/hasil.json --budgets .e2e/budgets.json
+node scripts/check-budgets.mjs --evidence tmp/e2e/hasil.json \
+  --budgets .e2e/budgets.json --min-endpoints 12 --min-samples 15
 ```
 
 A budget breach is a finding even when the feature works. `compare-runs.mjs` reports a slower endpoint; `check-budgets.mjs` decides whether it crossed the line.
@@ -278,6 +291,22 @@ Then measure growth, not just today's number. Seed a copy with more rows, rerun 
 
 ```bash
 node scripts/growth.mjs --config .e2e/growth.json
+```
+
+Use `--require-measured` (or `"requireMeasured": true`) when a projection is not acceptable. The template requires an amplified comparison; staging data alone and five samples must not be reported as a scale audit.
+
+Run the rendered display audit alongside the route sweep:
+
+```bash
+node scripts/ui-audit.mjs --base "$BASE_URL" --routes .e2e/routes.json \
+  --out tmp/e2e/ui-audit.json --sign-in
+```
+
+After an ordered pass, verify explicitly required steps against the freeze. An omitted production build stays unverified and makes this gate fail:
+
+```bash
+node scripts/check-steps.mjs --manifest tmp/e2e/run-manifest.json \
+  --require typecheck,build --freeze tmp/e2e/freeze.json --out tmp/e2e/steps.json
 ```
 
 A measured ratio at the amplified dataset is the strongest projection. Without the amplified run the tool projects linearly and labels the row `projected`; that is an assumption, state it as one.
@@ -360,7 +389,7 @@ It starts a local fixture server, exercises the runner, the comparison, the repo
 - `templates/scan-allow.json`: documented exemptions for the scanner.
 - `templates/db-checks.json`: database integrity checks.
 - `templates/security-headers.json`: required response headers and cookie flags, and the responses to check.
-- `templates/coverage.json`: per-area minimum check counts and the baseline total the matrix must not shrink below.
+- `templates/coverage.json`: per-area minimums plus required write actions, business rules, probes, performance breadth, samples, amplified evidence, and build steps.
 - `fixtures/canary/`: a tiny app with known defects; proves every gate fails on its own bug.
 - `scripts/example-matrix.mjs`: a minimal matrix harness to copy.
 - `scripts/lib/runner.mjs`: HTTP client, assertions (including sum-of-parts invariants), polling, retry, GraphQL, evidence, benchmark, pagination walks, concurrent probes, SSE and WebSocket collectors.
@@ -385,6 +414,8 @@ It starts a local fixture server, exercises the runner, the comparison, the repo
 - `scripts/smtp-capture.mjs`: receive outgoing email with a minimal local SMTP sink.
 - `scripts/security-headers.mjs`: CSP, clickjacking, nosniff, referrer/permissions policy, HSTS, forbidden headers, and cookie flags from the adapter.
 - `scripts/check-coverage.mjs`: fail when a declared area is missing, below its minimum, undeclared in the adapter, or the total shrinks below the baseline.
+- `scripts/check-steps.mjs`: require named ordered-pass steps to run and pass after the freeze.
+- `scripts/ui-audit.mjs`: fail on common rendered display defects, fatal page states, and failed assets.
 - `scripts/check-gallery.mjs`: fail when a gallery image (recursive) is older than the freeze manifest, or the gallery is empty/below the minimum count; reads the manifest, never rewrites it.
 - `scripts/init.mjs`: scaffold `.e2e/` from the templates without overwriting hand-edited adapter files.
 - `scripts/build-report.mjs`: Markdown, HTML, and PDF with ledger, freeze, and image gates.

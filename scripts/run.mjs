@@ -155,6 +155,7 @@ for (const step of selected) {
     name: step.name,
     command: step.command,
     background: Boolean(step.background),
+    allowFailure: Boolean(step.allowFailure),
     startedAt: new Date().toISOString(),
     status: null,
     durationMs: 0,

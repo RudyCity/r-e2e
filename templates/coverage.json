@@ -1,4 +1,5 @@
 {
+  "$comment": "Declare semantic coverage using suite.feature(name, ...), suite.action(entity, verb, ...), suite.rule(name, ...), suite.probe(kind, ...), and suite.invariant(...). A feature assertion is emitted only after a complete journey reaches and verifies its persisted terminal state. Calibrate area minimums for the project, but do not remove required requirements.",
   "minTotal": 100,
   "allowExtraAreas": false,
   "areas": {
@@ -6,5 +7,53 @@
     "authentication": { "min": 10 },
     "core lifecycle": { "min": 30 },
     "invariants": { "min": 5 }
-  }
+  },
+  "writeActions": {
+    "entities": {
+      "tenant": ["create", "edit", "delete"],
+      "product": ["create", "edit", "delete"],
+      "order": ["create", "edit", "delete"],
+      "plan": ["create", "edit", "delete"],
+      "user": ["create", "edit", "delete"],
+      "announcement": ["create", "edit", "delete"],
+      "webhook": ["simulate"],
+      "impersonation": ["execute"]
+    }
+  },
+  "features": {
+    "tenant-onboarding": 1,
+    "product-order-lifecycle": 1,
+    "subscription-provisioning": 1,
+    "billing-commission-payout": 1,
+    "refund-lifecycle": 1,
+    "ai-token-quota": 1,
+    "announcement-publish": 1,
+    "webhook-simulation-signature-retry": 1,
+    "midtrans-payment-lifecycle": 1,
+    "impersonation-start-execute-stop": 1
+  },
+  "businessRules": [
+    "billing",
+    "commission",
+    "payout",
+    "refund",
+    "token-quota",
+    "subscription-provisioning",
+    "webhook-signature",
+    "midtrans"
+  ],
+  "probes": {
+    "invariant": 5,
+    "race": 2,
+    "rate-limit": 1,
+    "destructive": 3
+  },
+  "performance": {
+    "minEndpoints": 12,
+    "minSamples": 15,
+    "requireAmplified": true,
+    "minGrowthFactor": 10,
+    "scaledEvidence": "tmp/e2e/hasil-scaled.json"
+  },
+  "requiredSteps": ["typecheck", "build"]
 }

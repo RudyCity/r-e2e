@@ -151,15 +151,18 @@ function area(name) {
 }
 
 /** Collects checks, redacts failure detail, and writes the evidence file. */
-export function createSuite({ name = "e2e", outFile = "tmp/e2e/hasil.json" } = {}) {
+export function createSuite({ name = "e2e", outFile = "tmp/e2e/hasil.json", dataset = null } = {}) {
   const checks = [];
   const areas = new Map();
   let current = "general";
   let passed = 0;
   let failed = 0;
 
-  function record(label, ok, detail) {
-    checks.push({ area: current, label, pass: ok, detail: ok ? undefined : truncate(detail) });
+  function record(label, ok, detail, tags = []) {
+    const cleaned = [...new Set((Array.isArray(tags) ? tags : [tags]).filter((tag) => typeof tag === "string" && tag.length > 0))];
+    const checkEntry = { area: current, label, pass: ok, detail: ok ? undefined : truncate(detail) };
+    if (cleaned.length > 0) checkEntry.tags = cleaned;
+    checks.push(checkEntry);
     const entry = areas.get(current) ?? { area: current, pass: 0, total: 0 };
     entry.total += 1;
     if (ok) {
@@ -181,8 +184,43 @@ export function createSuite({ name = "e2e", outFile = "tmp/e2e/hasil.json" } = {
       current = next;
       area(next);
     },
-    check(label, condition, detail) {
-      record(label, Boolean(condition), detail);
+    check(label, condition, detail, tags = []) {
+      record(label, Boolean(condition), detail, tags);
+      return Boolean(condition);
+    },
+    /**
+     * A write action in the entity matrix. Tags the check
+     * `write`, `entity:<entity>`, `verb:<verb>` so coverage can prove every
+     * declared entity was exercised for create, edit, and delete. `verb` is
+     * whatever the adapter names it; check-coverage treats update as edit.
+     */
+    action(entity, verb, label, condition, detail) {
+      record(label, Boolean(condition), detail, ["write", `entity:${entity}`, `verb:${verb}`]);
+      return Boolean(condition);
+    },
+    /**
+     * Final assertion for a complete user journey, tagged `feature:<name>`.
+     * Call only after the flow ran from its starting state through its
+     * terminal result and that result was verified after a read/reload.
+     */
+    feature(name, label, condition, detail) {
+      record(label, Boolean(condition), detail, ["feature", `feature:${name}`]);
+      return Boolean(condition);
+    },
+    /**
+     * A business rule assertion (billing, commission, refund, quota,
+     * provisioning, signature). Tagged `business` and `rule:<name>`.
+     */
+    rule(name, label, condition, detail) {
+      record(label, Boolean(condition), detail, ["business", `rule:${name}`]);
+      return Boolean(condition);
+    },
+    /**
+     * A boundary probe. `kind` is invariant, race, rate-limit, destructive, or
+     * a project-specific category declared in the coverage file.
+     */
+    probe(kind, label, condition, detail) {
+      record(label, Boolean(condition), detail, ["probe", `probe:${kind}`]);
       return Boolean(condition);
     },
     status(label, result, expected) {
@@ -201,7 +239,7 @@ export function createSuite({ name = "e2e", outFile = "tmp/e2e/hasil.json" } = {
      * finite numbers; anything else is a failed check, never a coerced pass.
      * Pass a tolerance for floating-point money, and say so in the label.
      */
-    invariant(label, parts, whole, tolerance = 0) {
+    invariant(label, parts, whole, tolerance = 0, tags = []) {
       const list = Array.isArray(parts) ? parts : [];
       const allFinite = list.every((part) => typeof part === "number" && Number.isFinite(part));
       const sum = allFinite ? list.reduce((total, part) => total + part, 0) : Number.NaN;
@@ -212,11 +250,14 @@ export function createSuite({ name = "e2e", outFile = "tmp/e2e/hasil.json" } = {
         tolerance,
         parts: list.slice(0, 20),
         ...(allFinite ? {} : { reason: "whole and every part must be finite numbers" }),
-      });
+      }, ["probe", "probe:invariant", ...(Array.isArray(tags) ? tags : [])]);
       return ok;
     },
-    skip(label, reason) {
-      checks.push({ area: current, label, pass: null, skipped: true, reason });
+    skip(label, reason, tags = []) {
+      const entry = { area: current, label, pass: null, skipped: true, reason };
+      const cleaned = [...new Set((Array.isArray(tags) ? tags : [tags]).filter((tag) => typeof tag === "string" && tag.length > 0))];
+      if (cleaned.length > 0) entry.tags = cleaned;
+      checks.push(entry);
       console.log(`SKIP  ${label}${reason ? ` -> ${reason}` : ""}`);
     },
     observe(label, value) {
@@ -233,6 +274,7 @@ export function createSuite({ name = "e2e", outFile = "tmp/e2e/hasil.json" } = {
         totals: { checks: scored.length, passed, failed },
         areas: [...areas.values()],
         checks,
+        ...(dataset && typeof dataset === "object" ? { dataset } : {}),
       };
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(file, JSON.stringify(payload, null, 2));

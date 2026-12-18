@@ -233,6 +233,22 @@ try {
   invariantSuite.invariant("a non-number part fails closed", [10, "x"], 10);
   const invariantSummary = invariantSuite.summary();
   check("invariant passes a true sum and fails a false one", invariantSummary.passed === 1 && invariantSummary.failed === 2, invariantSummary);
+  const taggedSuite = createSuite({ name: "semantic-tags", outFile: join(work, "semantic-tags.json") });
+  taggedSuite.action("tenant", "create", "tenant created", true);
+  taggedSuite.feature("tenant-onboarding", "tenant setup persists and is available", true);
+  taggedSuite.rule("billing", "billing total is correct", true);
+  taggedSuite.probe("race", "only one concurrent write wins", true);
+  const tagged = taggedSuite.write();
+  const taggedEvidence = JSON.parse(readFileSync(join(work, "semantic-tags.json"), "utf8"));
+  check(
+    "suite helpers tag actions, complete feature flows, rules and probes",
+    tagged.failed === 0 &&
+      taggedEvidence.checks[0].tags.includes("write") &&
+      taggedEvidence.checks[1].tags.includes("feature:tenant-onboarding") &&
+      taggedEvidence.checks[2].tags.includes("rule:billing") &&
+      taggedEvidence.checks[3].tags.includes("probe:race"),
+    taggedEvidence.checks.map((entry) => entry.tags),
+  );
 
   // Real-time: a stream and a socket, collected without a browser.
   const events = await collectSse(`${baseUrl}/api/events`);
@@ -617,6 +633,108 @@ try {
   writeFileSync(join(work, "coverage-extra.json"), JSON.stringify({ areas: { auth: { min: 1 } } }));
   const coverageExtra = node([join(here, "check-coverage.mjs"), "--evidence", join(work, "coverage-evidence.json"), "--coverage", join(work, "coverage-extra.json")]);
   check("coverage fails on an undeclared area", coverageExtra.status === 1 && coverageExtra.out.includes("not declared"), coverageExtra.out.slice(0, 300));
+
+  const semanticEvidence = {
+    totals: { checks: 6, passed: 6, failed: 0 },
+    areas: [{ area: "writes", pass: 4, total: 4 }, { area: "business", pass: 1, total: 1 }, { area: "probes", pass: 1, total: 1 }],
+    checks: [
+      { area: "writes", label: "tenant created", pass: true, tags: ["write", "entity:tenant", "verb:create"] },
+      { area: "writes", label: "tenant edited", pass: true, tags: ["write", "entity:tenant", "verb:edit"] },
+      { area: "writes", label: "tenant deleted", pass: true, tags: ["write", "entity:tenant", "verb:delete"] },
+      { area: "writes", label: "webhook simulated", pass: true, tags: ["write", "entity:webhook", "verb:simulate"] },
+      { area: "business", label: "billing invariant", pass: true, tags: ["business", "rule:billing"] },
+      { area: "probes", label: "concurrent write", pass: true, tags: ["probe", "probe:race"] },
+    ],
+    performance: Object.fromEntries(
+      Array.from({ length: 12 }, (_, index) => [`GET /api/perf-${index}`, { path: `/api/perf-${index}`, samples: 15, p95Ms: 20 }]),
+    ),
+  };
+  writeFileSync(join(work, "semantic-evidence.json"), JSON.stringify(semanticEvidence));
+  writeFileSync(join(work, "semantic-coverage.json"), JSON.stringify({
+    writeActions: { entities: { tenant: ["create", "edit", "delete"], webhook: ["simulate"], impersonation: ["execute"] } },
+    features: { "complete-checkout": 1 },
+    businessRules: ["billing", "refund"],
+    probes: { race: 1, "rate-limit": 1, destructive: 1 },
+    performance: { minEndpoints: 12, minSamples: 15, requireAmplified: true },
+  }));
+  const semanticCoverage = node([join(here, "check-coverage.mjs"), "--evidence", join(work, "semantic-evidence.json"), "--coverage", join(work, "semantic-coverage.json")]);
+  check(
+    "semantic coverage rejects missing writes, rules, probes and perf amplification",
+    semanticCoverage.status === 1 &&
+      semanticCoverage.out.includes("write:impersonation:execute") &&
+      semanticCoverage.out.includes("feature:complete-checkout") &&
+      semanticCoverage.out.includes("rule:refund") &&
+      semanticCoverage.out.includes("probe:destructive") &&
+      semanticCoverage.out.includes("(amplified)"),
+    semanticCoverage.out.slice(-500),
+  );
+  const semanticPerf = node([join(here, "check-budgets.mjs"), "--evidence", join(work, "semantic-evidence.json"), "--budgets", join(work, "budgets-pass.json"), "--min-samples", "15", "--min-endpoints", "12"]);
+  check("budget gate accepts broad performance evidence with enough samples", semanticPerf.status === 0, semanticPerf.out.slice(-200));
+  writeFileSync(join(work, "perf-thin.json"), JSON.stringify({
+    performance: { "GET /api/items": { path: "/api/items", medianMs: 10, p95Ms: 20, maxMs: 30, samples: 5 } },
+  }));
+  const semanticPerfThin = node([join(here, "check-budgets.mjs"), "--evidence", join(work, "perf-thin.json"), "--budgets", join(work, "budgets-pass.json"), "--min-samples", "15", "--min-endpoints", "12"]);
+  check("budget gate rejects five-sample and narrow performance evidence", semanticPerfThin.status === 1 && semanticPerfThin.out.includes("sample(s)") && semanticPerfThin.out.includes("endpoint(s) measured"), semanticPerfThin.out.slice(-300));
+
+  const performanceEvidence = { dataset: { label: "baseline", rows: 100 }, performance: semanticEvidence.performance };
+  const amplifiedPerformanceEvidence = { dataset: { label: "amplified", rows: 1000 }, performance: semanticEvidence.performance };
+  writeFileSync(join(work, "performance-evidence.json"), JSON.stringify(performanceEvidence));
+  writeFileSync(join(work, "amplified-performance-evidence.json"), JSON.stringify(amplifiedPerformanceEvidence));
+  writeFileSync(join(work, "performance-coverage.json"), JSON.stringify({
+    performance: {
+      minEndpoints: 12,
+      minSamples: 15,
+      requireAmplified: true,
+      minGrowthFactor: 10,
+      scaledEvidence: join(work, "amplified-performance-evidence.json"),
+    },
+  }));
+  const performanceCoverage = node([
+    join(here, "check-coverage.mjs"),
+    "--evidence", join(work, "performance-evidence.json"),
+    "--coverage", join(work, "performance-coverage.json"),
+  ]);
+  check("performance coverage accepts same benchmarks on a verified 10x dataset", performanceCoverage.status === 0, performanceCoverage.out.slice(-250));
+
+  writeFileSync(join(work, "steps-manifest.json"), JSON.stringify({
+    totals: { steps: 2, passed: 1, failed: 1 },
+    steps: [
+      { name: "typecheck", status: 0, problems: [], startedAt: "2026-01-02T00:00:00.000Z" },
+      { name: "build", status: 1, allowFailure: true, problems: [], startedAt: "2026-01-02T00:01:00.000Z" },
+    ],
+  }));
+  writeFileSync(join(work, "steps-freeze.json"), JSON.stringify({ generatedAt: "2026-01-01T00:00:00.000Z" }));
+  const requiredSteps = node([join(here, "check-steps.mjs"), "--manifest", join(work, "steps-manifest.json"), "--require", "typecheck,build,scan", "--freeze", join(work, "steps-freeze.json")]);
+  check(
+    "required-step gate rejects allowFailure build and skipped steps",
+    requiredSteps.status === 1 && requiredSteps.out.includes("allowFailure") && requiredSteps.out.includes("missing from the run manifest"),
+    requiredSteps.out.slice(-400),
+  );
+  writeFileSync(join(work, "steps-green-manifest.json"), JSON.stringify({
+    totals: { steps: 2, passed: 2, failed: 0 },
+    steps: [
+      { name: "typecheck", status: 0, problems: [], startedAt: "2026-01-02T00:00:00.000Z" },
+      { name: "build", status: 0, problems: [], startedAt: "2026-01-02T00:01:00.000Z" },
+    ],
+  }));
+  const requiredStepsGreen = node([
+    join(here, "check-steps.mjs"),
+    "--manifest", join(work, "steps-green-manifest.json"),
+    "--require", "typecheck,build",
+    "--freeze", join(work, "steps-freeze.json"),
+  ]);
+  check("required-step gate passes a successful post-freeze build", requiredStepsGreen.status === 0, requiredStepsGreen.out.slice(-250));
+
+  writeFileSync(join(work, "growth-base.json"), JSON.stringify({ performance: { list: { p95Ms: 10 } } }));
+  const projection = node([
+    join(here, "growth.mjs"),
+    "--config", join(work, "growth-projection.json"),
+    "--base-evidence", join(work, "growth-base.json"),
+    "--endpoint", "list",
+    "--require-measured",
+    "--out", join(work, "growth-projection-out.json"),
+  ]);
+  check("growth gate rejects a projection when measured amplification is required", projection.status === 1 && projection.out.includes("amplified evidence is required"), projection.out.slice(-250));
 
   // -------------------------------------------------- security headers
   // Async spawn: the fixture server lives in this process.

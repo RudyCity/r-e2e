@@ -26,7 +26,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 function parseArgs(argv) {
-  const args = { config: ".e2e/growth.json", baseEvidence: "", scaledEvidence: "", factor: 0, budget: 0, growthRatio: 1.5, out: "tmp/e2e/growth.json", endpoints: [] };
+  const args = { config: ".e2e/growth.json", baseEvidence: "", scaledEvidence: "", factor: 0, budget: 0, growthRatio: 1.5, out: "tmp/e2e/growth.json", endpoints: [], requireMeasured: false };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     const next = () => argv[++index];
@@ -38,8 +38,9 @@ function parseArgs(argv) {
     else if (arg === "--growth-ratio") args.growthRatio = Number(next());
     else if (arg === "--out") args.out = next();
     else if (arg === "--endpoint") args.endpoints.push(next());
+    else if (arg === "--require-measured") args.requireMeasured = true;
     else if (arg === "--help" || arg === "-h") {
-      console.log("usage: node scripts/growth.mjs [--config .e2e/growth.json] [--base-evidence file] [--scaled-evidence file] [--factor 10] [--budget 100] [--growth-ratio 1.5] [--endpoint name] [--out file]");
+      console.log("usage: node scripts/growth.mjs [--config .e2e/growth.json] [--base-evidence file] [--scaled-evidence file] [--factor 10] [--budget 100] [--growth-ratio 1.5] [--endpoint name] [--require-measured] [--out file]");
       process.exit(0);
     }
   }
@@ -62,6 +63,7 @@ const factor = args.factor || Number(config.factor ?? config.scaled?.factor ?? 1
 const budget = args.budget || Number(config.budgetP95Ms ?? 100);
 const growthRatio = args.growthRatio || Number(config.growthRatio ?? 1.5);
 const endpoints = args.endpoints.length > 0 ? args.endpoints : (config.endpoints ?? []);
+const requireMeasured = args.requireMeasured || config.requireMeasured === true;
 
 const baseEvidence = readEvidence(basePath);
 const scaledEvidence = scaledPath ? readEvidence(scaledPath) : null;
@@ -89,7 +91,7 @@ for (const name of names) {
   const breach = projected > budget;
   const growth = (observedFactor !== null && observedFactor >= growthRatio) || (projected > budget && baseP95 > 0);
   let verdict = "ok";
-  if (!measured) verdict = projected > budget ? "projected-breach" : "projected-ok";
+  if (!measured) verdict = requireMeasured ? "unmeasured" : projected > budget ? "projected-breach" : "projected-ok";
   else if (projected > budget) verdict = "breach";
   else if (observedFactor !== null && observedFactor >= growthRatio) verdict = "growth";
   rows.push({
@@ -103,12 +105,13 @@ for (const name of names) {
     budget,
     verdict,
     growth,
-    pass: !breach,
+    pass: !breach && (!requireMeasured || measured),
   });
 }
 
 const breaches = rows.filter((row) => !row.pass);
 const growthFlags = rows.filter((row) => row.growth);
+const unmeasured = rows.filter((row) => requireMeasured && !row.measured);
 const payload = {
   generatedAt: new Date().toISOString(),
   base: { path: basePath, label: config.base?.label ?? null },
@@ -116,8 +119,9 @@ const payload = {
   factor,
   budget,
   growthRatio,
+  requireMeasured,
   assumption: scaledPath ? "measured at the amplified dataset" : `linear projection x${factor} from the current dataset`,
-  totals: { endpoints: rows.length, breaches: breaches.length, growthFlags: growthFlags.length },
+  totals: { endpoints: rows.length, breaches: breaches.length, growthFlags: growthFlags.length, unmeasured: unmeasured.length },
   endpoints: rows,
 };
 mkdirSync(dirname(args.out), { recursive: true });
@@ -128,6 +132,12 @@ for (const row of rows) {
   console.log(`${row.pass ? "PASS" : "FAIL"}  ${row.name}  ${measured}  budget ${row.budget} ms  ${row.verdict}`);
 }
 console.log(`\n${rows.length - breaches.length}/${rows.length} endpoints inside the budget, ${growthFlags.length} growth flag(s)`);
+if (requireMeasured && !scaledPath) {
+  console.log(`FAIL  amplified evidence is required; a projection from the staging dataset is not a measurement`);
+}
+if (requireMeasured && scaledPath && unmeasured.length > 0) {
+  console.log(`FAIL  ${unmeasured.length} endpoint(s) unmeasured in the amplified evidence: ${unmeasured.slice(0, 6).map((row) => row.name).join(", ")}`);
+}
 console.log(`assumption: ${payload.assumption}`);
 console.log(`evidence: ${args.out}`);
-if (breaches.length > 0) process.exit(1);
+if (breaches.length > 0 || (requireMeasured && (!scaledPath || unmeasured.length > 0))) process.exit(1);

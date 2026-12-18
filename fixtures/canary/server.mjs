@@ -11,11 +11,15 @@ const page = `<!doctype html>
   .low { color: #b0b0b0; background: #ffffff; font-size: 14px; }
   .wide { width: 620px; height: 40px; background: #eeeeee; }
   header { display: flex; gap: 8px; padding: 8px; }
+  .clip { width: 120px; height: 18px; line-height: 18px; white-space: nowrap; text-overflow: clip; overflow: hidden; }
 </style></head>
 <body>
   <h1>Canary app</h1>
   <p class="low">This sentence is below the 4.5:1 contrast ratio on purpose.</p>
   <header><button aria-label=""><svg width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6"></circle></svg></button></header>
+  <p class="clip">This sentence is deliberately clipped to prove the display audit catches hidden content.</p>
+  <div aria-busy="true" class="loading">Still loading</div>
+  <img src="/missing-canary-image.png">
   <div class="wide">This block is wider than a 320px viewport.</div>
 </body></html>`;
 

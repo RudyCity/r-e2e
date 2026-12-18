@@ -190,6 +190,7 @@ try {
   if (!chrome()) {
     skippedGate("sweep flags an unnamed control", "Chrome not available");
     skippedGate("a11y flags low contrast and reflow", "Chrome not available");
+    skippedGate("UI audit flags broken, clipped and stuck-loading UI", "Chrome not available");
   } else {
     writeFileSync(
       join(work, "canary-routes.json"),
@@ -202,6 +203,24 @@ try {
     const contrastFound = a11yPayload?.routes?.[0]?.contrast?.failureCount > 0;
     const reflowFound = a11yPayload?.routes?.[0]?.reflow?.overflow > 0;
     result("a11y flags low contrast and reflow", a11y.status === 1 && contrastFound && reflowFound, { contrastFound, reflowFound });
+    writeFileSync(join(work, "ui-audit-routes.json"), JSON.stringify({
+      baseUrl: base,
+      routes: [{ name: "canary-ui", path: "/page", marker: "h1" }],
+      uiAudit: { settleMs: 150 },
+    }));
+    const uiAudit = node([
+      join(scripts, "ui-audit.mjs"),
+      "--base", base,
+      "--routes", join(work, "ui-audit-routes.json"),
+      "--out", join(work, "ui-audit.json"),
+    ]);
+    const uiPayload = existsSync(join(work, "ui-audit.json")) ? JSON.parse(readFileSync(join(work, "ui-audit.json"), "utf8")) : null;
+    const issueKinds = new Set(uiPayload?.routes?.[0]?.issues?.map((issue) => issue.kind) ?? []);
+    result(
+      "UI audit flags broken image, clipped content and stuck loading",
+      uiAudit.status === 1 && issueKinds.has("broken-image") && issueKinds.has("clipped") && issueKinds.has("stuck-loading"),
+      [...issueKinds],
+    );
   }
 } finally {
   fixture.kill();
