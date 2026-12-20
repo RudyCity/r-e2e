@@ -109,9 +109,14 @@ for (const route of ui.routes) {
       method: String(request.method).toUpperCase(),
       path: request.path,
       status: Number(request.status ?? 0),
+      ...(Array.isArray(request.queryKeys) ? { queryKeys: request.queryKeys } : {}),
+      ...(Array.isArray(request.bodyKeys) ? { bodyKeys: request.bodyKeys } : {}),
+      ...(Array.isArray(request.headerNames) ? { headerNames: request.headerNames } : {}),
+      ...(Array.isArray(request.cookieNames) ? { cookieNames: request.cookieNames } : {}),
+      ...(request.correlationId ? { correlationId: request.correlationId } : {}),
       ...(request.pending === true ? { pending: true } : {}),
     };
-    const signature = `${route.name}\0${key}\0${record.status}`;
+    const signature = `${route.name}\0${key}\0${record.status}\0${(record.queryKeys ?? []).join(",")}\0${(record.bodyKeys ?? []).join(",")}\0${(record.headerNames ?? []).join(",")}\0${(record.cookieNames ?? []).join(",")}\0${record.correlationId ?? ""}`;
     if (!seenKeys.has(signature)) {
       seenKeys.add(signature);
       observed.push(record);
@@ -217,6 +222,24 @@ for (const endpoint of endpoints) {
     const checks = matrix.checks.filter((item) => item.label === label);
     if (checks.length === 0) endpointViolations.push(`matrix assertion "${label}" is missing`);
     else if (checks.some((check) => check.pass !== true)) endpointViolations.push(`matrix assertion "${label}" did not pass for every matching check`);
+  }
+  if (spec) {
+    for (const check of endpoint.parameterChecks ?? []) {
+      const location = String(check.in).toLowerCase();
+      if (location === "path" && !String(endpoint.path).includes(`{${check.name}}`)) {
+        endpointViolations.push(`path parameter "${check.name}" does not appear in the endpoint path template`);
+        continue;
+      }
+      if (endpoint.uiRoutes.length === 0 || !["query", "body", "header", "cookie"].includes(location)) continue;
+      const fieldKey = { query: "queryKeys", body: "bodyKeys", header: "headerNames", cookie: "cookieNames" }[location];
+      const present = matches.some((request) =>
+        endpoint.uiRoutes.includes(request.route) &&
+        (request[fieldKey] ?? []).some((name) => String(name).toLowerCase() === String(check.name).toLowerCase()),
+      );
+      if (!present) {
+        endpointViolations.push(`OpenAPI ${location}:${check.name} was never observed by name in an allowed UI request; values are intentionally not stored`);
+      }
+    }
   }
   for (const detail of endpointViolations) {
     violations.push({ endpoint: endpoint.name, detail });

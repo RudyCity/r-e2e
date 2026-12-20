@@ -104,6 +104,27 @@ const MEASURE = `JSON.stringify((function () {
         loadEventMs: Math.round(entry.loadEventEnd),
       };
     })(),
+    resourceAudit: (function () {
+      var resources = performance.getEntriesByType("resource").filter(function (entry) {
+        return entry.name.startsWith(location.origin + "/");
+      }).map(function (entry) {
+        var path;
+        try { path = new URL(entry.name).pathname; } catch { path = "(unparsed)"; }
+        return {
+          path: path,
+          kind: entry.initiatorType || "other",
+          durationMs: Math.round(entry.duration),
+          transferSize: Number(entry.transferSize || 0),
+          decodedBodySize: Number(entry.decodedBodySize || 0)
+        };
+      });
+      return {
+        count: resources.length,
+        transferSize: resources.reduce(function (sum, entry) { return sum + entry.transferSize; }, 0),
+        largest: resources.slice().sort(function (a, b) { return b.transferSize - a.transferSize; }).slice(0, 10),
+        slowest: resources.slice().sort(function (a, b) { return b.durationMs - a.durationMs; }).slice(0, 10)
+      };
+    })(),
     marker: Boolean(document.querySelector("__MARKER__")),
     missingRequiredSelectors: __REQUIRED_SELECTORS__.filter(function (selector) {
       var element = document.querySelector(selector);

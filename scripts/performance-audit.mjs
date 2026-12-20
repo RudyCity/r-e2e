@@ -86,6 +86,9 @@ const endpoints = names.map((name) => {
 
 const routes = (ui?.routes ?? []).map((route) => {
   const timing = route.navigationTiming ?? {};
+  const resources = route.resourceAudit ?? {};
+  const largeResources = (resources.largest ?? []).filter((entry) => Number(entry.transferSize) >= 500_000);
+  const slowResources = (resources.slowest ?? []).filter((entry) => Number(entry.durationMs) >= 1_000);
   return {
     name: route.name,
     path: route.path,
@@ -97,6 +100,16 @@ const routes = (ui?.routes ?? []).map((route) => {
       ...(Number(timing.responseStartMs) >= 1000 ? ["slow-first-byte"] : []),
       ...(Number(timing.domContentLoadedMs) >= 3000 ? ["slow-dom-ready"] : []),
       ...(Number(timing.loadEventMs) >= 5000 ? ["slow-load-event"] : []),
+      ...(Number(resources.transferSize) >= 1_000_000 ? ["high-resource-transfer"] : []),
+      ...(largeResources.length > 0 ? ["large-resource"] : []),
+      ...(slowResources.length > 0 ? ["slow-resource"] : []),
+    ],
+    resourceAudit: resources,
+    recommendations: [
+      ...(Number(timing.responseStartMs) >= 1000 ? ["Inspect server/edge time-to-first-byte separately from client rendering."] : []),
+      ...(largeResources.length > 0 ? ["Inspect the large asset paths for compression, caching, image sizing, and unused bundle code."] : []),
+      ...(slowResources.length > 0 ? ["Inspect slow resource paths in a browser trace; compare origin latency, transfer, and dependency waterfalls."] : []),
+      ...(Number(resources.transferSize) >= 1_000_000 ? ["Review total same-origin transfer size and defer non-critical resources."] : []),
     ],
     note: "Single navigation sample; repeat under controlled conditions before treating as a regression.",
   };

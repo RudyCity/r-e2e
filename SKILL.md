@@ -2,7 +2,7 @@
 name: r-e2e
 description: "Universal end-to-end verification for a running web app. Use whenever the user asks to test every feature end to end, run a full release check, verify a whole user journey from empty state to a published result, hunt bugs and bottlenecks, produce a screenshot report, or prove a build is ready for handover. Works for any stack because it reads a project adapter for the start commands, roles, routes, critical flows, and data policy, then runs an API matrix, destructive probes on database copies, a browser and mobile sweep, a performance pass, and a written report."
 whenToUse: "Use for end-to-end testing, release verification, full-feature acceptance, regression across a user journey, bug and bottleneck hunting, screenshot evidence, or a pre-handover quality gate on any web application."
-version: 1.13.1
+version: 1.14.0
 ---
 
 # r-e2e: universal end-to-end verification
@@ -110,6 +110,16 @@ exits nonzero for source-backed confirmed gaps; uncited expectations are
 labeled suspected/decision-needed instead of becoming confirmed defects. The
 report does not invent features from entity names.
 
+Run `scripts/discover-capability-candidates.mjs` alongside this gate. Give it
+the API evidence and, when available, the configured route inventory with
+`--routes`. It finds UI routes and API operations not mapped to any capability
+and low-confidence conventional CRUD siblings (for example, collection GET
+with no POST). Treat every output as a product-review candidate, never as a
+defect or a request to implement CRUD without a source requirement. The agent
+must additionally review PRD/user stories, module route registration, and
+domain models; static evidence cannot semantically discover a capability absent
+from both the code/API and the supplied product documentation.
+
 ## Run order
 
 The screenshots, the final green run, and the destructive probes need three different data states. Keep this order unless the project adapter explains why it cannot.
@@ -160,6 +170,10 @@ The gate checks that each case label exists and passes; it does not synthesize
 values or claim the tested values are exhaustive. OpenAPI parameter/request-body `$ref` entries
 are rejected until expanded inline, so they cannot silently disappear from the
 inventory.
+For query/body/header/cookie parameters, the browser recorder also stores only
+field names (never submitted values) and the gate requires a required UI field
+name to appear in an observed request. Valid/invalid/boundary matrix assertions
+still prove behaviour; the name match alone does not prove the submitted value.
 Same-origin calls are included by default. For a separately hosted API, list
 each exact `http(s)` origin in the routes adapter's top-level `apiOrigins`
 array; wildcard origins, URL paths, credentials, and query strings are not
@@ -239,16 +253,29 @@ a specific fix.
 
 For critical user journeys, use the incremental flow journal as well as
 `suite.feature`. Start with `const flow = suite.flow("order-create",
-["open-form", "submit", "reload-and-verify"])`; call `flow.step(name, ok,
-detail)` in order, then `flow.complete(label, persistedStateIsCorrect, detail)`
-only at the terminal state. Catch exceptions and call `flow.fail(label, error)`
-before rethrowing. The suite atomically writes `<evidence-file>.flows.json` on
-start and after each step, so an interrupted process leaves the flow marked
-`running` at its last step. Set `requireFlowCompletion: true` in coverage and
-pass that journal with `check-coverage.mjs --flows ...`; absent, failed, or
-unfinished flows fail closed. This is separate from a timeout: configure
-request/step timeouts so a hung operation eventually produces a failure, and
-keep the journal as evidence if the process is terminated before that timeout.
+["open-form", "submit", "reload-and-verify"])`; call `flow.begin(name)` before
+an awaited operation, then `flow.step(name, ok, detail)` after it returns. Call
+`flow.complete(label, persistedStateIsCorrect, detail)` only at the terminal
+state. Catch exceptions and call `flow.fail(label, error)` before rethrowing.
+For operations that can hang, prefer
+`await flow.runStep(name, ({ signal, correlationId }) => operation({ signal, correlationId }), { timeoutMs })`;
+the helper aborts cooperatively, records a timeout as failure, and keeps a
+heartbeat timestamp while the step is waiting.
+Use `flow.correlationId` as `{ correlationId: flow.correlationId }` in
+`client.call(...)`; the client sends `x-e2e-correlation-id`, browser evidence
+records that synthetic ID, and webhook capture retains it to join API,
+callback, and matrix evidence. Do not replace an app's trace IDs or put
+credentials/personal data in this header.
+
+The suite atomically writes `<evidence-file>.flows.json` on start and after
+each step, so an interrupted process leaves the flow marked `running` at its
+last step. Set `requireFlowCompletion: true` in coverage and pass that journal
+with `check-coverage.mjs --flows ...`; absent, failed, or unfinished flows fail
+closed. `flowStaleAfterMs` (or `--stale-after-ms`) labels a running flow stalled
+when its current step makes no progress beyond that threshold. This is detected
+on the next coverage check, not by a separate background process. Configure
+request/step timeouts so hung operations eventually produce a failure, and keep
+the journal if the process is terminated first.
 
 **Rendered UI defects.** `ui-audit.mjs` supplements the route sweep by checking failed images/assets, clipped visible text, controls covered by another element, stuck loading markers, common fatal-error text, mixed content, and failed requests. Add product-specific loading/error selectors and intentional exceptions to the routes adapter; do not broadly ignore failures to get a green result.
 
@@ -537,6 +564,7 @@ It starts a local fixture server, exercises the runner, the comparison, the repo
 - `scripts/sweep.mjs`: config-driven browser sweep with accessibility, touch, and baseline gates.
 - `scripts/check-ui-api.mjs`: fail when observed UI calls, required endpoint routes/statuses, and passing matrix assertions disagree.
 - `scripts/check-capabilities.mjs`: compare source-backed product actions with UI routes, observed API operations, matrix assertions, and optional role evidence.
+- `scripts/discover-capability-candidates.mjs`: infer low-confidence capability candidates from unmapped UI routes/API operations and missing conventional REST siblings for product review.
 - `scripts/performance-audit.mjs`: rank measured endpoint/UI latency signals and give investigation leads without claiming root cause.
 - `scripts/compare-runs.mjs`: fail on a check, route, or performance regression between two runs.
 - `scripts/permission-matrix.mjs`: run every route as every role and compare with the declared expectation.

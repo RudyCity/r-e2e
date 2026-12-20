@@ -62,7 +62,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
 function parseArgs(argv) {
-  const args = { evidence: "", coverage: "", json: "", manifest: "tmp/e2e/run-manifest.json", flows: "" };
+  const args = { evidence: "", coverage: "", json: "", manifest: "tmp/e2e/run-manifest.json", flows: "", staleAfterMs: null };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "--evidence") args.evidence = argv[++index];
@@ -70,8 +70,9 @@ function parseArgs(argv) {
     else if (arg === "--json") args.json = argv[++index];
     else if (arg === "--manifest") args.manifest = argv[++index];
     else if (arg === "--flows") args.flows = argv[++index];
+    else if (arg === "--stale-after-ms") args.staleAfterMs = Number(argv[++index]);
     else if (arg === "--help" || arg === "-h") {
-      console.log("usage: node scripts/check-coverage.mjs --evidence file --coverage file [--json file] [--manifest file] [--flows journal.json]");
+      console.log("usage: node scripts/check-coverage.mjs --evidence file --coverage file [--json file] [--manifest file] [--flows journal.json] [--stale-after-ms n]");
       process.exit(0);
     }
   }
@@ -215,8 +216,11 @@ if (coverage.features !== undefined) {
       const flowPass = flow?.status === "completed" && flow.steps?.every((step) => step.status === "passed");
       row(`flow:${name}`, "completed with every ordered step passed", flow?.status ?? "missing", flowPass);
       if (!flowPass) {
+        const staleAfterMs = args.staleAfterMs ?? Number(coverage.flowStaleAfterMs ?? 0);
+        const progressAt = Date.parse(flow?.stepStartedAt ?? flow?.lastProgressAt ?? flow?.startedAt ?? "");
+        const stale = flow?.status === "running" && staleAfterMs > 0 && Number.isFinite(progressAt) && Date.now() - progressAt >= staleAfterMs;
         violate(`flow:${name}`, flow
-          ? `flow ended as "${flow.status}" at "${flow.currentStep ?? flow.failure?.label ?? "unknown step"}"; expected completed with every step passed`
+          ? `${stale ? "flow stalled" : `flow ended as "${flow.status}"`} at "${flow.currentStep ?? flow.failure?.label ?? flow.lastCompletedStep ?? "before first step"}"${stale ? `; no progress for at least ${staleAfterMs} ms` : ""}; expected completed with every step passed`
           : `no incremental flow journal for "${name}"; the journey may not have started or may have stopped before evidence was saved`);
       }
     }

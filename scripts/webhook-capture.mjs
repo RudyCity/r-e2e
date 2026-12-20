@@ -48,8 +48,12 @@ const server = createServer((request, response) => {
     }
     const headers = { ...request.headers };
     for (const key of Object.keys(headers)) {
-      if (/authorization|cookie/i.test(key)) headers[key] = "[REDACTED]";
+      if (/authorization|cookie|password|secret|token|api[-_]?key/i.test(key)) headers[key] = "[REDACTED]";
     }
+    const rawCorrelationId = request.headers["x-e2e-correlation-id"];
+    const correlationId = typeof rawCorrelationId === "string" && /^[A-Za-z0-9._:-]{1,128}$/.test(rawCorrelationId)
+      ? rawCorrelationId
+      : null;
     const raw = Buffer.concat(chunks).toString("utf8");
     let body = raw;
     try {
@@ -57,7 +61,7 @@ const server = createServer((request, response) => {
     } catch {
       // Keep the raw text when it is not JSON.
     }
-    captured.push({ method: request.method, path: request.url, headers, body, receivedAt: new Date().toISOString() });
+    captured.push({ method: request.method, path: request.url, headers, correlationId, body, receivedAt: new Date().toISOString() });
     console.log(`CAPTURED ${request.method} ${request.url} (${captured.length}/${args.count})`);
     response.writeHead(200, { "content-type": "application/json" });
     response.end(JSON.stringify({ ok: true }));

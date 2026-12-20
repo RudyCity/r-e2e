@@ -3,6 +3,7 @@
 
 import { writeFileSync, mkdirSync, renameSync } from "node:fs";
 import { dirname } from "node:path";
+import { randomUUID } from "node:crypto";
 
 const SECRET_KEY = /pass(word)?|secret|token|authorization|cookie|api[-_]?key/i;
 
@@ -47,8 +48,9 @@ export class Client {
   /** @returns {Promise<{status:number, body:any, text:string, headers:Headers, ms:number}>} */
   async call(method, path, options = {}) {
     const headers = { ...this.defaultHeaders, ...(options.headers ?? {}) };
+    if (options.correlationId) headers["x-e2e-correlation-id"] = options.correlationId;
     if (this.cookie) headers.cookie = this.cookie;
-    const init = { method, headers, signal: AbortSignal.timeout(this.timeoutMs) };
+    const init = { method, headers, signal: options.signal ?? AbortSignal.timeout(this.timeoutMs) };
 
     if (options.form instanceof FormData) {
       init.body = options.form;
@@ -229,8 +231,10 @@ export function createSuite({ name = "e2e", outFile = "tmp/e2e/hasil.json", data
       if (flows.some((entry) => entry.name === flowName)) throw new Error(`duplicate flow name: ${flowName}`);
       const flow = {
         name: flowName,
+        correlationId: randomUUID(),
         status: "running",
         startedAt: new Date().toISOString(),
+        lastProgressAt: new Date().toISOString(),
         currentStep: null,
         steps: expectedSteps.map((label) => ({ label, status: "pending" })),
       };
@@ -239,22 +243,77 @@ export function createSuite({ name = "e2e", outFile = "tmp/e2e/hasil.json", data
       const fail = (label, detail) => {
         flow.status = "failed";
         flow.finishedAt = new Date().toISOString();
+        flow.lastProgressAt = flow.finishedAt;
         flow.failure = { label, detail: truncate(detail) };
         saveFlows();
         record(`${flowName}: ${label}`, false, detail, ["flow", `flow:${flowName}`]);
         return false;
       };
       return {
+        correlationId: flow.correlationId,
+        begin(label) {
+          if (flow.status !== "running") return false;
+          const step = flow.steps.find((entry) => entry.status === "pending");
+          if (!step || step.label !== label) return fail(label, `unexpected step start; expected "${step?.label ?? "complete"}"`);
+          flow.currentStep = label;
+          flow.stepStartedAt = new Date().toISOString();
+          flow.lastProgressAt = flow.stepStartedAt;
+          saveFlows();
+          return true;
+        },
+        heartbeat() {
+          if (flow.status !== "running") return false;
+          flow.lastHeartbeatAt = new Date().toISOString();
+          saveFlows();
+          return true;
+        },
+        async runStep(label, operation, { timeoutMs = 30000, heartbeatMs = 5000 } = {}) {
+          if (typeof operation !== "function" || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+            throw new Error("runStep requires an operation and a positive timeoutMs");
+          }
+          if (!this.begin(label)) throw new Error(`flow ${flowName} could not begin step ${label}`);
+          const controller = new AbortController();
+          let timeout;
+          const heartbeat = setInterval(() => {
+            flow.lastHeartbeatAt = new Date().toISOString();
+            saveFlows();
+          }, Math.max(100, heartbeatMs));
+          heartbeat.unref?.();
+          try {
+            const result = await Promise.race([
+              Promise.resolve().then(() => operation({ signal: controller.signal, correlationId: flow.correlationId })),
+              new Promise((_, reject) => {
+                timeout = setTimeout(() => {
+                  controller.abort();
+                  reject(new Error(`timed out after ${timeoutMs} ms in flow ${flowName} step "${label}"`));
+                }, timeoutMs);
+              }),
+            ]);
+            this.step(label, true);
+            return result;
+          } catch (error) {
+            this.fail(label, error);
+            throw error;
+          } finally {
+            clearTimeout(timeout);
+            clearInterval(heartbeat);
+          }
+        },
         step(label, condition = true, detail) {
           if (flow.status !== "running") return false;
           const step = flow.steps.find((entry) => entry.status === "pending");
-          if (!step || step.label !== label) {
-            return fail(label, `unexpected step; expected "${step?.label ?? "complete"}"`);
+          if (!step || step.label !== label || (flow.currentStep && flow.currentStep !== label)) {
+            return fail(label, `unexpected step; expected "${flow.currentStep ?? step?.label ?? "complete"}"`);
           }
+          if (!flow.currentStep) flow.stepStartedAt = new Date().toISOString();
           flow.currentStep = label;
           step.status = condition ? "passed" : "failed";
           step.finishedAt = new Date().toISOString();
+          flow.lastProgressAt = step.finishedAt;
+          if (condition) flow.lastCompletedStep = label;
           if (!condition) return fail(label, detail);
+          flow.currentStep = null;
+          flow.stepStartedAt = null;
           saveFlows();
           record(`${flowName}: ${label}`, true, undefined, ["flow", `flow:${flowName}`]);
           return true;
@@ -267,6 +326,7 @@ export function createSuite({ name = "e2e", outFile = "tmp/e2e/hasil.json", data
           flow.status = "completed";
           flow.currentStep = null;
           flow.finishedAt = new Date().toISOString();
+          flow.lastProgressAt = flow.finishedAt;
           record(label, true, undefined, ["flow", `flow:${flowName}`, "feature", `feature:${flowName}`]);
           saveFlows();
           return true;

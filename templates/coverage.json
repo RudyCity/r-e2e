@@ -3,6 +3,7 @@
   "minTotal": 100,
   "allowExtraAreas": false,
   "requireFlowCompletion": true,
+  "flowStaleAfterMs": 120000,
   "areas": {
     "public": { "min": 3 },
     "authentication": { "min": 10 },

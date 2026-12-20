@@ -140,8 +140,8 @@ node .agents/skills/r-e2e/scripts/sweep.mjs --base "$E2E_BASE_URL" \
 # Each route records same-origin Fetch/XHR by default. For a separately hosted
 # API, add its exact origin(s) to top-level apiOrigins in .e2e/routes.json.
 # Only allowlisted origins are captured in routes[].network.apiRequests
-# (method, path, status, type). Query strings are omitted to avoid recording
-# tokens or personal data. Reconcile with the API matrix and OpenAPI manifest;
+# (method, path, status, type, queryKeys, bodyKeys, headerNames, correlationId).
+# Submitted values and query strings are omitted. Reconcile with matrix/OpenAPI;
 # this does not prove unvisited UI actions or endpoints were covered.
 # Add route.requiredSelectors for product-critical controls/content that must
 # render on that screen; missing selectors fail the browser sweep.
@@ -150,6 +150,20 @@ node .agents/skills/r-e2e/scripts/check-ui-api.mjs \
   --contract .e2e/ui-api-coverage.json --spec openapi.json \
   --out tmp/e2e/ui-api-coverage.json
 
+# Propose review-only candidates from implemented but unmapped API operations
+# unmapped configured UI routes, and conventional CRUD siblings. These are not
+# confirmed product defects.
+node .agents/skills/r-e2e/scripts/discover-capability-candidates.mjs \
+  --inventory .e2e/product-capabilities.json \
+  --api tmp/e2e/ui-api-coverage.json \
+  --routes .e2e/routes.json \
+  --out tmp/e2e/capability-candidates.json
+
+# every route as every role
+node .agents/skills/r-e2e/scripts/permission-matrix.mjs --base "$E2E_BASE_URL" \
+  --routes .e2e/routes.json --roles admin,operator,anonymous \
+  --out tmp/e2e/permissions.json
+
 # Compare source-backed product actions (including expected CRUD) with evidence.
 node .agents/skills/r-e2e/scripts/check-capabilities.mjs \
   --inventory .e2e/product-capabilities.json \
@@ -157,11 +171,6 @@ node .agents/skills/r-e2e/scripts/check-capabilities.mjs \
   --api tmp/e2e/ui-api-coverage.json \
   --permissions tmp/e2e/permissions.json \
   --out tmp/e2e/capability-gaps.json
-
-# every route as every role
-node .agents/skills/r-e2e/scripts/permission-matrix.mjs --base "$E2E_BASE_URL" \
-  --routes .e2e/routes.json --roles admin,operator,anonymous \
-  --out tmp/e2e/permissions.json
 
 # response shapes with enough samples to see nullability
 node .agents/skills/r-e2e/scripts/snapshot-shape.mjs --manifest .e2e/shapes.json \
@@ -353,6 +362,7 @@ scripts/
   sweep.mjs              route sweep with accessibility, touch, and baseline gates
   check-ui-api.mjs       observed UI requests, expected statuses, and matrix assertions
   check-capabilities.mjs source-backed product capability gap report
+  discover-capability-candidates.mjs review-only hints for unmapped/CRUD-sibling operations
   permission-matrix.mjs  every route as every role
   snapshot-shape.mjs     record and compare shapes with multi-sample nullability
   visual-diff.mjs        masked pixel diff with a dataset-identity guard
@@ -384,7 +394,7 @@ scripts/
 
 ## Versioning
 
-Releases are semver tags. `1.5.0` replaced the browser daemon with the Chrome DevTools engine, added the ordered pass, freeze, accessibility and growth gates, made the state audit use request interception, added visual masks and dataset identity, gave the scanner a reasoned allowlist, made the report builder enforce the ledger and render the PDF, and added the canary fixtures. `1.5.1` is this README, `touchExclude` for keyboard-only controls, background server logs written straight to disk, and the removal of the retired proxy helper. `1.6.0` turns the documented pagination, concurrency, invariant, and real-time probes into runner helpers (`collectPages`, `concurrent`, `suite.invariant`, `collectSse`, `collectWs`), adds the `security-headers.mjs` gate for response headers and cookie flags, and adds `init.mjs` to scaffold the adapter without overwriting hand-edited files. `1.7.0` adds `check-coverage.mjs`: the coverage file SKILL.md always required is now a runnable gate, so a matrix that shrank below its baseline or lost an area fails even when every remaining check passes. `1.8.0` fixes freeze provenance (the compared manifest is now read before it is overwritten, shots are checked against the earlier freeze recursively, and an empty gallery fails) and adds `check-gallery.mjs` as a standalone CI gate against the saved manifest. `1.8.1` fixes a hang the 1.6.0 self-test introduced: the fixture's upgraded WebSocket socket was never closed server-side, so the process printed all passes and never exited (CI sat in the self-test step indefinitely); the socket is now consumed and destroyed, async spawns in the self-test carry a timeout, and `security-headers.mjs` asks for `connection: close`. `1.9.0` adds tagged semantic coverage for entity writes, business rules, and destructive/boundary probes; minimum endpoint and sample gates plus measured amplified-dataset enforcement; a required-step gate that rejects skipped or pre-freeze builds; and a browser-based display audit for clipped/covered UI, broken assets, stuck loading, and runtime failures. `1.10.0` adds UI-to-API reconciliation, explicit valid/invalid/boundary checks for OpenAPI parameters, required UI selectors, and source-backed product capability gap analysis across UI routes, endpoint evidence, matrix assertions, and role permissions. `1.11.0` adds a performance audit that ranks endpoint and UI navigation latency, flags tail variance/budget/growth anomalies, and provides evidence-based investigation leads without claiming root cause. `1.12.0` adds an atomic incremental journal for critical user-flow steps; coverage now detects flows that are missing, failed, out of order, or still running after interruption. `1.13.0` adds modular capability gap reporting grouped by module and validates module/route/capability membership. The changelog lives in the release notes; the method lives in `SKILL.md`.
+Releases are semver tags. `1.5.0` replaced the browser daemon with the Chrome DevTools engine, added the ordered pass, freeze, accessibility and growth gates, made the state audit use request interception, added visual masks and dataset identity, gave the scanner a reasoned allowlist, made the report builder enforce the ledger and render the PDF, and added the canary fixtures. `1.5.1` is this README, `touchExclude` for keyboard-only controls, background server logs written straight to disk, and the removal of the retired proxy helper. `1.6.0` turns the documented pagination, concurrency, invariant, and real-time probes into runner helpers (`collectPages`, `concurrent`, `suite.invariant`, `collectSse`, `collectWs`), adds the `security-headers.mjs` gate for response headers and cookie flags, and adds `init.mjs` to scaffold the adapter without overwriting hand-edited files. `1.7.0` adds `check-coverage.mjs`: the coverage file SKILL.md always required is now a runnable gate, so a matrix that shrank below its baseline or lost an area fails even when every remaining check passes. `1.8.0` fixes freeze provenance (the compared manifest is now read before it is overwritten, shots are checked against the earlier freeze recursively, and an empty gallery fails) and adds `check-gallery.mjs` as a standalone CI gate against the saved manifest. `1.8.1` fixes a hang the 1.6.0 self-test introduced: the fixture's upgraded WebSocket socket was never closed server-side, so the process printed all passes and never exited (CI sat in the self-test step indefinitely); the socket is now consumed and destroyed, async spawns in the self-test carry a timeout, and `security-headers.mjs` asks for `connection: close`. `1.9.0` adds tagged semantic coverage for entity writes, business rules, and destructive/boundary probes; minimum endpoint and sample gates plus measured amplified-dataset enforcement; a required-step gate that rejects skipped or pre-freeze builds; and a browser-based display audit for clipped/covered UI, broken assets, stuck loading, and runtime failures. `1.10.0` adds UI-to-API reconciliation, explicit valid/invalid/boundary checks for OpenAPI parameters, required UI selectors, and source-backed product capability gap analysis across UI routes, endpoint evidence, matrix assertions, and role permissions. `1.11.0` adds a performance audit that ranks endpoint and UI navigation latency, flags tail variance/budget/growth anomalies, and provides evidence-based investigation leads without claiming root cause. `1.12.0` adds an atomic incremental journal for critical user-flow steps; coverage now detects flows that are missing, failed, out of order, or still running after interruption. `1.13.0` adds modular capability gap reporting grouped by module and validates module/route/capability membership. `1.14.0` adds privacy-safe UI request field-name correlation, resource timing/bundle evidence, cooperative flow timeouts with stale-journal detection, cross-service correlation IDs, and review-only capability discovery from API evidence. The changelog lives in the release notes; the method lives in `SKILL.md`.
 
 ## License
 

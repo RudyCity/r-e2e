@@ -236,6 +236,7 @@ export class Browser {
     this.consoleErrors = [];
     this.network = [];
     this.requestUrls = new Map();
+    this.requestDetails = new Map();
     this.interception = null;
     this.closed = false;
     this.timezone = null;
@@ -263,6 +264,11 @@ export class Browser {
     });
     session.on("Network.requestWillBeSent", (params) => {
       this.requestUrls.set(params.requestId, params.request.url);
+      this.requestDetails.set(params.requestId, {
+        method: params.request.method,
+        headers: params.request.headers ?? {},
+        postData: params.request.postData ?? "",
+      });
     });
     session.on("Network.responseReceived", (params) => {
       this.network.push({
@@ -270,6 +276,7 @@ export class Browser {
         status: params.response.status,
         type: params.type,
         method: this.networkMethod(params.requestId),
+        ...(this.requestDetails.get(params.requestId) ?? {}),
       });
     });
     session.on("Network.loadingFailed", (params) => {
@@ -278,6 +285,7 @@ export class Browser {
         status: 0,
         failure: params.errorText ?? "failed",
         type: params.type,
+        ...(this.requestDetails.get(params.requestId) ?? {}),
       });
     });
   }
@@ -570,6 +578,7 @@ export class Browser {
     this.consoleErrors = [];
     this.network = [];
     this.requestUrls.clear();
+    this.requestDetails.clear();
     if (this.requestMethods) this.requestMethods.clear();
   }
 

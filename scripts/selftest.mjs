@@ -21,7 +21,7 @@ const fixturePassword = ["fixture", "pass"].join("-");
 const wrongPassword = ["no", "pe"].join("");
 const apiEvidence = apiRequestEvidence(
   [
-    { url: "http://127.0.0.1:3000/api/items?token=secret", method: "POST", status: 201, type: "Fetch" },
+    { url: "http://127.0.0.1:3000/api/items?token=secret", method: "POST", status: 201, type: "Fetch", postData: JSON.stringify({ name: "private value" }), headers: { "x-e2e-correlation-id": "flow-42", authorization: "Bearer hidden" } },
     { url: "http://127.0.0.1:3000/api/items?search=x", method: "GET", status: 0, type: "Fetch", failureText: "net::ERR_ABORTED" },
     { url: "http://127.0.0.1:3000/api/items", request: { method: "GET" }, status: 503, resourceType: "XHR", failure: "server error" },
     { url: "http://127.0.0.1:3000/image.png", status: 200, type: "Image" },
@@ -33,9 +33,14 @@ if (
   apiEvidence.length !== 3 ||
   apiEvidence[0].path !== "/api/items" ||
   apiEvidence[0].status !== 201 ||
+  apiEvidence[0].bodyKeys.join(",") !== "name" ||
+  apiEvidence[0].queryKeys.join(",") !== "token" ||
+  apiEvidence[0].correlationId !== "flow-42" ||
   apiEvidence[1].pending !== true ||
   apiEvidence[2].failure !== "server error" ||
-  JSON.stringify(apiEvidence).includes("secret")
+  JSON.stringify(apiEvidence).includes("secret") ||
+  JSON.stringify(apiEvidence).includes("private value") ||
+  JSON.stringify(apiEvidence).includes("Bearer hidden")
 ) {
   throw new Error(`UI API request evidence contract failed: ${JSON.stringify(apiEvidence)}`);
 }
@@ -133,6 +138,9 @@ const server = createServer((request, response) => {
     response.end(JSON.stringify(body));
   };
   if (request.method === "GET" && request.url === "/api/health") return send(200, { ok: true });
+  if (request.method === "GET" && request.url === "/api/correlation") {
+    return send(200, { correlationId: request.headers["x-e2e-correlation-id"] ?? null });
+  }
   if (request.method === "POST" && request.url === "/api/auth/login") {
     let raw = "";
     request.on("data", (chunk) => {
@@ -307,6 +315,9 @@ try {
   );
   const completedFlowSuite = createSuite({ name: "flow-complete", outFile: join(work, "flow-complete.json") });
   const completedFlow = completedFlowSuite.flow("order-create", ["open-form", "submit", "reload-and-verify"]);
+  const correlated = await client.call("GET", "/api/correlation", { correlationId: completedFlow.correlationId });
+  check("flow correlation id reaches the service request header", correlated.body?.correlationId === completedFlow.correlationId, correlated.body);
+  completedFlow.begin("open-form");
   completedFlow.step("open-form", true);
   completedFlow.step("submit", true);
   completedFlow.step("reload-and-verify", true);
@@ -317,6 +328,7 @@ try {
     "flow journal records ordered steps through a verified terminal state",
     completedFlowEvidence.flows[0].status === "completed" &&
       completedFlowEvidence.flows[0].steps.every((step) => step.status === "passed") &&
+      /^[0-9a-f-]{36}$/i.test(completedFlowEvidence.flows[0].correlationId) &&
       completedFlowEvidence.checks.some((entry) => entry.tags?.includes("feature:order-create")),
     completedFlowEvidence.flows[0],
   );
@@ -340,6 +352,32 @@ try {
     unfinishedFlowCoverage.status === 1 && unfinishedFlowCoverage.out.includes('flow ended as "running" at "open-form"'),
     unfinishedFlowCoverage.out.slice(-300),
   );
+  interruptedJournal.flows[0].lastProgressAt = new Date(Date.now() - 5000).toISOString();
+  writeFileSync(join(work, "flow-interrupted.json.flows.json"), JSON.stringify(interruptedJournal));
+  const staleFlowCoverage = node([
+    join(here, "check-coverage.mjs"),
+    "--evidence", join(work, "flow-interrupted-evidence.json"),
+    "--coverage", join(work, "flow-coverage.json"),
+    "--flows", join(work, "flow-interrupted.json.flows.json"),
+    "--stale-after-ms", "1000",
+  ]);
+  check("flow watchdog distinguishes a stale running flow from a recent unfinished flow", staleFlowCoverage.status === 1 && staleFlowCoverage.out.includes("flow stalled") && staleFlowCoverage.out.includes("no progress for at least 1000 ms"), staleFlowCoverage.out.slice(-300));
+  const timedFlowSuite = createSuite({ name: "flow-timeout", outFile: join(work, "flow-timeout.json") });
+  const timedFlow = timedFlowSuite.flow("payment-confirm", ["wait-for-confirmation"]);
+  let timedOut = false;
+  let cooperativelyAborted = false;
+  try {
+    await timedFlow.runStep("wait-for-confirmation", ({ signal }) => new Promise((_, reject) => {
+      signal.addEventListener("abort", () => {
+        cooperativelyAborted = true;
+        reject(new Error("operation aborted"));
+      }, { once: true });
+    }), { timeoutMs: 10, heartbeatMs: 100 });
+  } catch (error) {
+    timedOut = /timed out after 10 ms/.test(error.message);
+  }
+  const timedJournal = JSON.parse(readFileSync(join(work, "flow-timeout.json.flows.json"), "utf8"));
+  check("flow runStep times out hung work, aborts cooperatively, and persists failure", timedOut && cooperativelyAborted && timedJournal.flows[0].status === "failed", timedJournal.flows[0]);
 
   // Real-time: a stream and a socket, collected without a browser.
   const events = await collectSse(`${baseUrl}/api/events`);
@@ -505,7 +543,12 @@ try {
     },
   }));
   writeFileSync(join(work, "perf-audit-ui.json"), JSON.stringify({
-    routes: [{ name: "items", path: "/items", navigationTiming: { responseStartMs: 1200, domInteractiveMs: 2400, domContentLoadedMs: 3600, loadEventMs: 5600 } }],
+    routes: [{
+      name: "items",
+      path: "/items",
+      navigationTiming: { responseStartMs: 1200, domInteractiveMs: 2400, domContentLoadedMs: 3600, loadEventMs: 5600 },
+      resourceAudit: { count: 2, transferSize: 1_200_000, largest: [{ path: "/assets/app.js", transferSize: 650_000 }], slowest: [{ path: "/assets/app.js", durationMs: 1100 }] },
+    }],
   }));
   writeFileSync(join(work, "perf-audit-scaled.json"), JSON.stringify({
     performance: { "GET /api/items": { medianMs: 200, p95Ms: 1200, maxMs: 1500, samples: 20 } },
@@ -523,7 +566,9 @@ try {
     performanceAudit.status === 0 &&
       performanceAuditEvidence.endpoints[0].flags.includes("high-tail-variance") &&
       performanceAuditEvidence.endpoints[0].flags.includes("dataset-growth-regression") &&
-      performanceAuditEvidence.routes[0].flags.includes("slow-load-event"),
+      performanceAuditEvidence.routes[0].flags.includes("slow-load-event") &&
+      performanceAuditEvidence.routes[0].flags.includes("large-resource") &&
+      performanceAuditEvidence.routes[0].flags.includes("slow-resource"),
     performanceAudit.out.slice(-300),
   );
 
@@ -718,7 +763,7 @@ try {
       { name: "items", network: { apiRequests: [
         { method: "GET", path: "/api/items", status: 200 },
         { method: "GET", path: "/api/items", status: 0, pending: true },
-        { method: "POST", path: "/api/items", status: 201 },
+        { method: "POST", path: "/api/items", status: 201, bodyKeys: ["name"] },
       ] } },
       { name: "item-detail", network: { apiRequests: [
         { method: "GET", path: "/api/items/42", status: 200 },
@@ -787,6 +832,15 @@ try {
   ];
   const uiApiPass = node(uiApiArgs);
   check("UI/API gate accepts observed endpoints with passing matrix assertions and path parameters", uiApiPass.status === 0 && uiApiPass.out.includes("0 UI/API coverage violation"), uiApiPass.out.slice(-300));
+  writeFileSync(join(work, "ui-api-ui.json"), JSON.stringify({
+    ...uiApiUi,
+    routes: uiApiUi.routes.map((route) => route.name === "items"
+      ? { ...route, network: { ...route.network, apiRequests: route.network.apiRequests.map((request) => request.method === "POST" ? { ...request, bodyKeys: [] } : request) } }
+      : route),
+  }));
+  const uiApiMissingField = node(uiApiArgs);
+  check("UI/API gate catches a UI request missing a required body field name without storing values", uiApiMissingField.status === 1 && uiApiMissingField.out.includes("body:name was never observed by name"), uiApiMissingField.out.slice(-300));
+  writeFileSync(join(work, "ui-api-ui.json"), JSON.stringify(uiApiUi));
   writeFileSync(join(work, "ui-api-contract.json"), JSON.stringify({
     endpoints: uiApiContract.endpoints.map((endpoint) => endpoint.name === "read item" ? { ...endpoint, parameterChecks: [] } : endpoint),
   }));
@@ -997,6 +1051,35 @@ try {
   }));
   const capabilityMissingDelete = node(capabilityArgs);
   check("capability gate reports a source-backed missing delete endpoint as a confirmed gap", capabilityMissingDelete.status === 1 && capabilityMissingDelete.out.includes("CONFIRMED GAP  manage-products/delete") && capabilityMissingDelete.out.includes("required API operation DELETE"), capabilityMissingDelete.out.slice(-350));
+  writeFileSync(join(work, "capability-discovery-inventory.json"), JSON.stringify({
+    capabilities: [{
+      id: "read-catalog",
+      intent: "Review the read-only product catalogue",
+      source: { type: "product-review", reference: "PRD 2.1" },
+      actions: [{ name: "list", endpoint: "GET /api/products", uiRoutes: ["products"], matrixChecks: ["products listed"] }],
+    }],
+  }));
+  writeFileSync(join(work, "capability-discovery-api.json"), JSON.stringify({
+    endpoints: [{ method: "GET", path: "/api/products", name: "list products", observed: [], violations: [] }],
+  }));
+  writeFileSync(join(work, "capability-discovery-routes.json"), JSON.stringify({
+    routes: [{ name: "products", path: "/products" }, { name: "reports", path: "/reports" }],
+  }));
+  const capabilityCandidates = node([
+    join(here, "discover-capability-candidates.mjs"),
+    "--inventory", join(work, "capability-discovery-inventory.json"),
+    "--api", join(work, "capability-discovery-api.json"),
+    "--routes", join(work, "capability-discovery-routes.json"),
+    "--out", join(work, "capability-candidates.json"),
+  ]);
+  const capabilityCandidatesEvidence = JSON.parse(readFileSync(join(work, "capability-candidates.json"), "utf8"));
+  check(
+    "capability discovery suggests CRUD siblings as review-only candidates",
+    capabilityCandidates.status === 0 &&
+      capabilityCandidatesEvidence.candidates.some((item) => item.candidate === "POST /api/products" && item.confidence === "low" && item.decision.includes("read-only")) &&
+      capabilityCandidatesEvidence.candidates.some((item) => item.kind === "unmapped-ui-route" && item.candidate === "reports"),
+    capabilityCandidates.out.slice(-300),
+  );
 
   // ------------------------------------------------------------- canary
   const canaryPath = join(here, "..", "fixtures", "canary", "check.mjs");
