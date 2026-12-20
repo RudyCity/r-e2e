@@ -94,6 +94,16 @@ const MEASURE = `JSON.stringify((function () {
     path: location.pathname,
     title: document.title,
     h1: (document.querySelector("h1") || {}).innerText || null,
+    navigationTiming: (function () {
+      var entry = performance.getEntriesByType("navigation")[0];
+      if (!entry) return null;
+      return {
+        responseStartMs: Math.round(entry.responseStart),
+        domInteractiveMs: Math.round(entry.domInteractive),
+        domContentLoadedMs: Math.round(entry.domContentLoadedEventEnd),
+        loadEventMs: Math.round(entry.loadEventEnd),
+      };
+    })(),
     marker: Boolean(document.querySelector("__MARKER__")),
     missingRequiredSelectors: __REQUIRED_SELECTORS__.filter(function (selector) {
       var element = document.querySelector(selector);

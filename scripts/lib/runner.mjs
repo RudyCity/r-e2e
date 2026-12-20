@@ -1,7 +1,7 @@
 // Minimal, dependency-free harness for an end-to-end matrix.
 // Runs on Node 20+ and Bun. No build step.
 
-import { writeFileSync, mkdirSync } from "node:fs";
+import { writeFileSync, mkdirSync, renameSync } from "node:fs";
 import { dirname } from "node:path";
 
 const SECRET_KEY = /pass(word)?|secret|token|authorization|cookie|api[-_]?key/i;
@@ -157,6 +157,15 @@ export function createSuite({ name = "e2e", outFile = "tmp/e2e/hasil.json", data
   let current = "general";
   let passed = 0;
   let failed = 0;
+  const flows = [];
+
+  function saveFlows(file = outFile) {
+    const journal = `${file}.flows.json`;
+    const temporary = `${journal}.tmp`;
+    mkdirSync(dirname(journal), { recursive: true });
+    writeFileSync(temporary, JSON.stringify({ name, generatedAt: new Date().toISOString(), flows }, null, 2));
+    renameSync(temporary, journal);
+  }
 
   function record(label, ok, detail, tags = []) {
     const cleaned = [...new Set((Array.isArray(tags) ? tags : [tags]).filter((tag) => typeof tag === "string" && tag.length > 0))];
@@ -206,6 +215,67 @@ export function createSuite({ name = "e2e", outFile = "tmp/e2e/hasil.json", data
     feature(name, label, condition, detail) {
       record(label, Boolean(condition), detail, ["feature", `feature:${name}`]);
       return Boolean(condition);
+    },
+    /**
+     * Journal a critical journey incrementally so an interrupted process leaves
+     * a running/failed flow record instead of looking like a completed pass.
+     * Call step in declared order and complete only after the terminal state is
+     * re-read and verified.
+     */
+    flow(flowName, expectedSteps) {
+      if (!flowName || !Array.isArray(expectedSteps) || expectedSteps.length === 0) {
+        throw new Error("flow requires a name and a non-empty ordered step list");
+      }
+      if (flows.some((entry) => entry.name === flowName)) throw new Error(`duplicate flow name: ${flowName}`);
+      const flow = {
+        name: flowName,
+        status: "running",
+        startedAt: new Date().toISOString(),
+        currentStep: null,
+        steps: expectedSteps.map((label) => ({ label, status: "pending" })),
+      };
+      flows.push(flow);
+      saveFlows();
+      const fail = (label, detail) => {
+        flow.status = "failed";
+        flow.finishedAt = new Date().toISOString();
+        flow.failure = { label, detail: truncate(detail) };
+        saveFlows();
+        record(`${flowName}: ${label}`, false, detail, ["flow", `flow:${flowName}`]);
+        return false;
+      };
+      return {
+        step(label, condition = true, detail) {
+          if (flow.status !== "running") return false;
+          const step = flow.steps.find((entry) => entry.status === "pending");
+          if (!step || step.label !== label) {
+            return fail(label, `unexpected step; expected "${step?.label ?? "complete"}"`);
+          }
+          flow.currentStep = label;
+          step.status = condition ? "passed" : "failed";
+          step.finishedAt = new Date().toISOString();
+          if (!condition) return fail(label, detail);
+          saveFlows();
+          record(`${flowName}: ${label}`, true, undefined, ["flow", `flow:${flowName}`]);
+          return true;
+        },
+        complete(label, condition = true, detail) {
+          if (flow.status !== "running") return false;
+          const pending = flow.steps.find((entry) => entry.status === "pending");
+          if (pending) return fail(label, `cannot complete before step "${pending.label}"`);
+          if (!condition) return fail(label, detail);
+          flow.status = "completed";
+          flow.currentStep = null;
+          flow.finishedAt = new Date().toISOString();
+          record(label, true, undefined, ["flow", `flow:${flowName}`, "feature", `feature:${flowName}`]);
+          saveFlows();
+          return true;
+        },
+        fail(label, detail) {
+          if (flow.status !== "running") return false;
+          return fail(label, detail);
+        },
+      };
     },
     /**
      * A business rule assertion (billing, commission, refund, quota,
@@ -274,6 +344,7 @@ export function createSuite({ name = "e2e", outFile = "tmp/e2e/hasil.json", data
         totals: { checks: scored.length, passed, failed },
         areas: [...areas.values()],
         checks,
+        ...(flows.length > 0 ? { flows } : {}),
         ...(dataset && typeof dataset === "object" ? { dataset } : {}),
       };
       mkdirSync(dirname(file), { recursive: true });

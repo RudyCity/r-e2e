@@ -62,15 +62,16 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
 function parseArgs(argv) {
-  const args = { evidence: "", coverage: "", json: "", manifest: "tmp/e2e/run-manifest.json" };
+  const args = { evidence: "", coverage: "", json: "", manifest: "tmp/e2e/run-manifest.json", flows: "" };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "--evidence") args.evidence = argv[++index];
     else if (arg === "--coverage") args.coverage = argv[++index];
     else if (arg === "--json") args.json = argv[++index];
     else if (arg === "--manifest") args.manifest = argv[++index];
+    else if (arg === "--flows") args.flows = argv[++index];
     else if (arg === "--help" || arg === "-h") {
-      console.log("usage: node scripts/check-coverage.mjs --evidence file --coverage file [--json file] [--manifest file]");
+      console.log("usage: node scripts/check-coverage.mjs --evidence file --coverage file [--json file] [--manifest file] [--flows journal.json]");
       process.exit(0);
     }
   }
@@ -89,7 +90,8 @@ const hasSemantic =
   coverage.businessRules !== undefined ||
   coverage.probes !== undefined ||
   coverage.performance !== undefined ||
-  coverage.requiredSteps !== undefined;
+  coverage.requiredSteps !== undefined ||
+  coverage.requireFlowCompletion === true;
 if (Object.keys(declared).length === 0 && coverage.minTotal === undefined && !hasSemantic) {
   throw new Error("coverage declares nothing: set areas, minTotal, or a semantic section, or the gate would verify nothing");
 }
@@ -157,6 +159,9 @@ const tagsOf = (entry) => new Set(Array.isArray(entry.tags) ? entry.tags : []);
 function countWithTag(tag) {
   return passedChecks.filter((entry) => tagsOf(entry).has(tag)).length;
 }
+const flowEvidence = args.flows
+  ? JSON.parse(readFileSync(args.flows, "utf8"))
+  : { flows: evidence.flows ?? [] };
 
 const VERB_ALIASES = {
   create: ["create", "add", "new"],
@@ -205,6 +210,16 @@ if (coverage.features !== undefined) {
     const area = `feature:${name}`;
     row(area, `at least ${min} passing complete-flow assertion(s)`, count, count >= min);
     if (count < min) violate(area, `${count} passing complete-flow assertion(s) tagged feature:${name}, expected at least ${min}; the feature journey is missing or failed`);
+    if (coverage.requireFlowCompletion === true) {
+      const flow = (flowEvidence.flows ?? []).find((entry) => entry.name === name);
+      const flowPass = flow?.status === "completed" && flow.steps?.every((step) => step.status === "passed");
+      row(`flow:${name}`, "completed with every ordered step passed", flow?.status ?? "missing", flowPass);
+      if (!flowPass) {
+        violate(`flow:${name}`, flow
+          ? `flow ended as "${flow.status}" at "${flow.currentStep ?? flow.failure?.label ?? "unknown step"}"; expected completed with every step passed`
+          : `no incremental flow journal for "${name}"; the journey may not have started or may have stopped before evidence was saved`);
+      }
+    }
   }
 }
 

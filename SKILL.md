@@ -2,7 +2,7 @@
 name: r-e2e
 description: "Universal end-to-end verification for a running web app. Use whenever the user asks to test every feature end to end, run a full release check, verify a whole user journey from empty state to a published result, hunt bugs and bottlenecks, produce a screenshot report, or prove a build is ready for handover. Works for any stack because it reads a project adapter for the start commands, roles, routes, critical flows, and data policy, then runs an API matrix, destructive probes on database copies, a browser and mobile sweep, a performance pass, and a written report."
 whenToUse: "Use for end-to-end testing, release verification, full-feature acceptance, regression across a user journey, bug and bottleneck hunting, screenshot evidence, or a pre-handover quality gate on any web application."
-version: 1.9.0
+version: 1.13.0
 ---
 
 # r-e2e: universal end-to-end verification
@@ -33,6 +33,7 @@ A pass is only a pass when a command or a measurement produced it. The report mu
 18. A rendered-UI defect audit from `scripts/ui-audit.mjs`: broken assets, clipped text, covered controls, stuck loading markers, common runtime error text, mixed content, 5xx and failed requests.
 19. A semantic coverage verdict from `scripts/check-coverage.mjs`: every declared write action, business rule, boundary probe, performance minimum, and required run step has passing evidence. Use `scripts/check-steps.mjs` when a production build or typecheck must be proven after freeze.
 20. A complete feature verdict: every critical journey in `.e2e/coverage.json` has a passing `suite.feature(...)` assertion after the flow reaches its terminal outcome and the persisted state is re-read. A route rendering or an HTTP 200 alone is not feature evidence.
+21. A flow-completion verdict: critical journeys use `suite.flow(...)` to persist ordered step progress as they run. A failed, still-running, missing, or out-of-order journey is reported instead of disappearing when the process stops early.
 
 ## Read the project adapter first
 
@@ -101,10 +102,13 @@ node scripts/check-capabilities.mjs \
 ```
 
 The gate checks each action against its required UI route, declared and
-observed endpoint, passing matrix assertion, and optional role evidence. It
+observed endpoint, passing matrix assertion, and optional role evidence. If
+`modules` are listed, it also checks capability-to-module references, that
+action routes belong to that module, and that every declared module route
+appears in the sweep. The JSON report groups actions and gaps by module. It
 exits nonzero for source-backed confirmed gaps; uncited expectations are
-labeled suspected/decision-needed instead of becoming confirmed defects.
-The report does not invent features from entity names.
+labeled suspected/decision-needed instead of becoming confirmed defects. The
+report does not invent features from entity names.
 
 ## Run order
 
@@ -198,6 +202,27 @@ A sweep with `--baseline` also fails on a route that used to pass, a new console
 - Take at least 15 sequential samples per endpoint; five samples are not enough for a defensible p95.
 - Declare a broad endpoint set in `.e2e/coverage.json` (template minimum: 12), and compare the same set on a verified disposable dataset at least 10x the baseline row count. Record `dataset: { label, rows }` in the matrix evidence via `createSuite({ dataset: { label, rows } })`; a staging dataset at its current size does not prove scale behaviour.
 
+After collecting matrix, browser, budget, and (when available) scaled-dataset
+evidence, run `scripts/performance-audit.mjs` to rank slow endpoints and surface
+p95/max budget breaches, high tail variance, dataset-growth regression, and slow
+browser navigation timings:
+
+```sh
+node scripts/performance-audit.mjs \
+  --evidence tmp/e2e/hasil.json \
+  --ui tmp/shots/sweep.json \
+  --budgets .e2e/budgets.json \
+  --scaled tmp/e2e/hasil-scaled.json \
+  --out tmp/e2e/performance-audit.json
+```
+
+Treat flags as profiling leads, not root-cause claims. Trace slow API paths and
+inspect query plans/downstream calls; compare repeated controlled UI runs for
+navigation timing; compare query plans and row scans for growth regressions.
+UI navigation timings are one sample per sweep, not stable percentiles. Confirm
+a bottleneck with repeated measurements and a profiler/trace before prescribing
+a specific fix.
+
 **Fix scope.** Fix proven high and medium defects. A low or design-level defect may stay open with a recommendation when it is out of scope, but never leave a proven high open and never quietly downgrade one.
 
 **Required build steps.** A production build intentionally omitted because another agent is editing the tree is **not verified**. Record it as skipped/absent; do not mark it green or claim release readiness. Run `scripts/check-steps.mjs --manifest tmp/e2e/run-manifest.json --require typecheck,build --freeze tmp/e2e/freeze.json` after the tree is stable. It rejects skipped steps, allow-failure steps, failures, and steps that predate the freeze.
@@ -211,6 +236,19 @@ A sweep with `--baseline` also fails on a route that used to pass, a new console
 **Budgets.** `check-budgets.mjs` must report 0 violations. A breach fails even when the endpoint answers correctly.
 
 **Semantic coverage.** Declare `features`, `writeActions`, `businessRules`, `probes`, `performance`, and `requiredSteps` in `.e2e/coverage.json`. For every `features` entry, execute the whole user journey from a clean starting state through its expected final state; re-read persisted state and verify visible UI where applicable, then use `suite.feature(name, ...)` for the final assertion. A route render or HTTP 200 alone is not enough. Other passing checks carry tags through `suite.action(entity, verb, ...)`, `suite.rule(name, ...)`, `suite.probe(kind, ...)`, or `suite.invariant(...)`. Missing feature journeys, create/edit/delete, webhook simulation, impersonation execution, billing/commission/payout/refund/quota/provisioning/signature/payment rules, race/rate-limit/destructive probes, endpoint breadth, samples, amplified evidence, or required build steps fail closed.
+
+For critical user journeys, use the incremental flow journal as well as
+`suite.feature`. Start with `const flow = suite.flow("order-create",
+["open-form", "submit", "reload-and-verify"])`; call `flow.step(name, ok,
+detail)` in order, then `flow.complete(label, persistedStateIsCorrect, detail)`
+only at the terminal state. Catch exceptions and call `flow.fail(label, error)`
+before rethrowing. The suite atomically writes `<evidence-file>.flows.json` on
+start and after each step, so an interrupted process leaves the flow marked
+`running` at its last step. Set `requireFlowCompletion: true` in coverage and
+pass that journal with `check-coverage.mjs --flows ...`; absent, failed, or
+unfinished flows fail closed. This is separate from a timeout: configure
+request/step timeouts so a hung operation eventually produces a failure, and
+keep the journal as evidence if the process is terminated before that timeout.
 
 **Rendered UI defects.** `ui-audit.mjs` supplements the route sweep by checking failed images/assets, clipped visible text, controls covered by another element, stuck loading markers, common fatal-error text, mixed content, and failed requests. Add product-specific loading/error selectors and intentional exceptions to the routes adapter; do not broadly ignore failures to get a green result.
 
@@ -499,6 +537,7 @@ It starts a local fixture server, exercises the runner, the comparison, the repo
 - `scripts/sweep.mjs`: config-driven browser sweep with accessibility, touch, and baseline gates.
 - `scripts/check-ui-api.mjs`: fail when observed UI calls, required endpoint routes/statuses, and passing matrix assertions disagree.
 - `scripts/check-capabilities.mjs`: compare source-backed product actions with UI routes, observed API operations, matrix assertions, and optional role evidence.
+- `scripts/performance-audit.mjs`: rank measured endpoint/UI latency signals and give investigation leads without claiming root cause.
 - `scripts/compare-runs.mjs`: fail on a check, route, or performance regression between two runs.
 - `scripts/permission-matrix.mjs`: run every route as every role and compare with the declared expectation.
 - `scripts/snapshot-shape.mjs`: record and compare API response shapes with several samples.

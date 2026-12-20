@@ -2,6 +2,7 @@
   "$comment": "Declare semantic coverage using suite.feature(name, ...), suite.action(entity, verb, ...), suite.rule(name, ...), suite.probe(kind, ...), and suite.invariant(...). A feature assertion is emitted only after a complete journey reaches and verifies its persisted terminal state. Calibrate area minimums for the project, but do not remove required requirements.",
   "minTotal": 100,
   "allowExtraAreas": false,
+  "requireFlowCompletion": true,
   "areas": {
     "public": { "min": 3 },
     "authentication": { "min": 10 },

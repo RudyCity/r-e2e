@@ -26,6 +26,7 @@ A page that renders is not a correct ledger. A green happy path is not a release
 | Shapes | `snapshot-shape.mjs` | removed fields, changed types, nullable fields, across samples | `tmp/e2e/shapes.json` |
 | Budgets | `check-budgets.mjs` | every p95 and max inside the adapter | console + JSON |
 | Growth | `growth.mjs` | cost at the amplified dataset, not only today's number | `tmp/e2e/growth.json` |
+| Performance audit | `performance-audit.mjs` | rank slow endpoints/UI routes and flag tail, budget, and growth anomalies | `tmp/e2e/performance-audit.json` |
 | Sweep | `sweep.mjs` | marker, path, overflow, console, language, alt, names, network | `tmp/shots/sweep.json` |
 | Visual | `visual-diff.mjs` | layout pixels against a previous sweep, live regions masked | `tmp/e2e/visual.json` |
 | States | `state-audit.mjs` | empty, loading, and error screens are reachable | `tmp/e2e/states.json` |
@@ -39,7 +40,8 @@ A page that renders is not a correct ledger. A green happy path is not a release
 | Self-test | `selftest.mjs` + canary | every helper and every gate, including deliberate failures | console |
 | Scanner | `scan-sensitive.mjs` | secrets, personal data, absolute paths, with a reasoned allowlist | console + JSON |
 | UI audit | `ui-audit.mjs` | broken assets, clipped content, covered controls, stuck loading, page errors, mixed content | `tmp/e2e/ui-audit.json` |
-| Semantic coverage | `check-coverage.mjs` | required CRUD/actions, business rules, probes, performance breadth and build steps are present | `tmp/e2e/coverage-out.json` |
+| Semantic/flow coverage | `check-coverage.mjs` | required CRUD/actions, business rules, probes, performance breadth, build steps, and completed critical journeys | `tmp/e2e/coverage-out.json` |
+| Modular capability gaps | `check-capabilities.mjs` | source-backed actions and route/API/test evidence grouped by module | `tmp/e2e/capability-gaps.json` |
 | Required steps | `check-steps.mjs` | typecheck/build ran successfully after the freeze; skipped or allowed failures fail | `tmp/e2e/steps.json` |
 
 For **feature works / doesn't work** coverage, list each critical user journey in
@@ -172,6 +174,10 @@ node .agents/skills/r-e2e/scripts/check-budgets.mjs \
   --evidence tmp/e2e/hasil.json --budgets .e2e/budgets.json \
   --min-endpoints 12 --min-samples 15
 node .agents/skills/r-e2e/scripts/growth.mjs --config .e2e/growth.json --require-measured
+node .agents/skills/r-e2e/scripts/performance-audit.mjs \
+  --evidence tmp/e2e/hasil.json --ui tmp/shots/sweep.json \
+  --budgets .e2e/budgets.json --scaled tmp/e2e/hasil-scaled.json \
+  --out tmp/e2e/performance-audit.json
 
 # screen-level display defects not covered by route reachability alone
 node .agents/skills/r-e2e/scripts/ui-audit.mjs --base "$E2E_BASE_URL" \
@@ -181,7 +187,8 @@ node .agents/skills/r-e2e/scripts/ui-audit.mjs --base "$E2E_BASE_URL" \
 # and requiredSteps are declared in .e2e/coverage.json
 node .agents/skills/r-e2e/scripts/check-coverage.mjs \
   --evidence tmp/e2e/hasil.json --coverage .e2e/coverage.json \
-  --manifest tmp/e2e/run-manifest.json --json tmp/e2e/coverage-out.json
+  --manifest tmp/e2e/run-manifest.json --flows tmp/e2e/hasil.json.flows.json \
+  --json tmp/e2e/coverage-out.json
 node .agents/skills/r-e2e/scripts/check-steps.mjs \
   --manifest tmp/e2e/run-manifest.json --require typecheck,build \
   --freeze tmp/e2e/freeze.json --out tmp/e2e/steps.json
@@ -339,7 +346,7 @@ fixtures/canary/         a tiny app with known defects; proves every gate fails
 scripts/
   lib/browser.mjs        Chrome launch, CDP page session, emulation, interception
   lib/png.mjs            PNG decode, masked diff, auto-mask tiles, encode
-  lib/runner.mjs         HTTP client, assertions, polling, retry, GraphQL, benchmark
+  lib/runner.mjs         HTTP client, assertions, polling, retry, GraphQL, benchmark, flow journal
   lib/agent.mjs          legacy agent-browser wrapper (sweep --engine agent)
   lib/shape.mjs          response-shape recorder and comparator
   lib/openapi.mjs        minimal OpenAPI shape validator
@@ -359,6 +366,7 @@ scripts/
   crawl.mjs              discover same-origin routes
   compare-runs.mjs       fail on a check, route, or performance regression
   check-budgets.mjs      enforce per-endpoint p95 and max budgets
+  performance-audit.mjs rank endpoint/UI latency signals and suggest investigations
   check-steps.mjs        require steps to run and pass after the freeze
   ui-audit.mjs           detect common rendered display defects and failed assets
   db-integrity.mjs       trusted database checks from the adapter
@@ -376,7 +384,7 @@ scripts/
 
 ## Versioning
 
-Releases are semver tags. `1.5.0` replaced the browser daemon with the Chrome DevTools engine, added the ordered pass, freeze, accessibility and growth gates, made the state audit use request interception, added visual masks and dataset identity, gave the scanner a reasoned allowlist, made the report builder enforce the ledger and render the PDF, and added the canary fixtures. `1.5.1` is this README, `touchExclude` for keyboard-only controls, background server logs written straight to disk, and the removal of the retired proxy helper. `1.6.0` turns the documented pagination, concurrency, invariant, and real-time probes into runner helpers (`collectPages`, `concurrent`, `suite.invariant`, `collectSse`, `collectWs`), adds the `security-headers.mjs` gate for response headers and cookie flags, and adds `init.mjs` to scaffold the adapter without overwriting hand-edited files. `1.7.0` adds `check-coverage.mjs`: the coverage file SKILL.md always required is now a runnable gate, so a matrix that shrank below its baseline or lost an area fails even when every remaining check passes. `1.8.0` fixes freeze provenance (the compared manifest is now read before it is overwritten, shots are checked against the earlier freeze recursively, and an empty gallery fails) and adds `check-gallery.mjs` as a standalone CI gate against the saved manifest. `1.8.1` fixes a hang the 1.6.0 self-test introduced: the fixture's upgraded WebSocket socket was never closed server-side, so the process printed all passes and never exited (CI sat in the self-test step indefinitely); the socket is now consumed and destroyed, async spawns in the self-test carry a timeout, and `security-headers.mjs` asks for `connection: close`. `1.9.0` adds tagged semantic coverage for entity writes, business rules, and destructive/boundary probes; minimum endpoint and sample gates plus measured amplified-dataset enforcement; a required-step gate that rejects skipped or pre-freeze builds; and a browser-based display audit for clipped/covered UI, broken assets, stuck loading, and runtime failures. The changelog lives in the release notes; the method lives in `SKILL.md`.
+Releases are semver tags. `1.5.0` replaced the browser daemon with the Chrome DevTools engine, added the ordered pass, freeze, accessibility and growth gates, made the state audit use request interception, added visual masks and dataset identity, gave the scanner a reasoned allowlist, made the report builder enforce the ledger and render the PDF, and added the canary fixtures. `1.5.1` is this README, `touchExclude` for keyboard-only controls, background server logs written straight to disk, and the removal of the retired proxy helper. `1.6.0` turns the documented pagination, concurrency, invariant, and real-time probes into runner helpers (`collectPages`, `concurrent`, `suite.invariant`, `collectSse`, `collectWs`), adds the `security-headers.mjs` gate for response headers and cookie flags, and adds `init.mjs` to scaffold the adapter without overwriting hand-edited files. `1.7.0` adds `check-coverage.mjs`: the coverage file SKILL.md always required is now a runnable gate, so a matrix that shrank below its baseline or lost an area fails even when every remaining check passes. `1.8.0` fixes freeze provenance (the compared manifest is now read before it is overwritten, shots are checked against the earlier freeze recursively, and an empty gallery fails) and adds `check-gallery.mjs` as a standalone CI gate against the saved manifest. `1.8.1` fixes a hang the 1.6.0 self-test introduced: the fixture's upgraded WebSocket socket was never closed server-side, so the process printed all passes and never exited (CI sat in the self-test step indefinitely); the socket is now consumed and destroyed, async spawns in the self-test carry a timeout, and `security-headers.mjs` asks for `connection: close`. `1.9.0` adds tagged semantic coverage for entity writes, business rules, and destructive/boundary probes; minimum endpoint and sample gates plus measured amplified-dataset enforcement; a required-step gate that rejects skipped or pre-freeze builds; and a browser-based display audit for clipped/covered UI, broken assets, stuck loading, and runtime failures. `1.10.0` adds UI-to-API reconciliation, explicit valid/invalid/boundary checks for OpenAPI parameters, required UI selectors, and source-backed product capability gap analysis across UI routes, endpoint evidence, matrix assertions, and role permissions. `1.11.0` adds a performance audit that ranks endpoint and UI navigation latency, flags tail variance/budget/growth anomalies, and provides evidence-based investigation leads without claiming root cause. `1.12.0` adds an atomic incremental journal for critical user-flow steps; coverage now detects flows that are missing, failed, out of order, or still running after interruption. `1.13.0` adds modular capability gap reporting grouped by module and validates module/route/capability membership. The changelog lives in the release notes; the method lives in `SKILL.md`.
 
 ## License
 

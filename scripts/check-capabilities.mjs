@@ -47,11 +47,21 @@ if (!Array.isArray(inventory.capabilities) || inventory.capabilities.length === 
 if (!Array.isArray(ui.routes) || !Array.isArray(matrix.checks) || !Array.isArray(api.endpoints)) {
   throw new Error("expected ui.routes, matrix.checks, and api.endpoints evidence");
 }
+const modules = inventory.modules ?? [];
+if (!Array.isArray(modules)) throw new Error("inventory.modules must be an array when provided");
+const moduleById = new Map();
+for (const module of modules) {
+  if (!module?.id || !module.name || !Array.isArray(module.uiRoutes) || !Array.isArray(module.capabilities)) {
+    throw new Error("each module needs id, name, uiRoutes, and capabilities arrays");
+  }
+  if (moduleById.has(module.id)) throw new Error(`duplicate module id: ${module.id}`);
+  moduleById.set(module.id, module);
+}
 
 const findings = [];
 const actionResults = [];
 function finding(action, classification, detail) {
-  findings.push({ capability: action.capability, action: action.name, role: action.role, classification, source: action.source, detail });
+  findings.push({ module: action.module ?? null, capability: action.capability, action: action.name, role: action.role, classification, source: action.source, detail });
 }
 
 for (const capability of inventory.capabilities) {
@@ -60,12 +70,18 @@ for (const capability of inventory.capabilities) {
   }
   const source = String(capability.source.reference).trim();
   const sourceIsPlaceholder = !source || /replace with|todo|tbd|fill in/i.test(source);
+  const module = capability.module ? moduleById.get(capability.module) : null;
+  if (modules.length > 0 && !module) throw new Error(`capability "${capability.id}" references missing module "${capability.module ?? ""}"`);
+  if (module && !module.capabilities.includes(capability.id)) {
+    throw new Error(`module "${module.id}" does not list capability "${capability.id}"`);
+  }
   for (const item of capability.actions) {
     if (!item?.name || !item.endpoint || !Array.isArray(item.uiRoutes) || item.uiRoutes.length === 0 || !Array.isArray(item.matrixChecks) || item.matrixChecks.length === 0) {
       throw new Error(`capability "${capability.id}" action needs name, endpoint, non-empty uiRoutes, and matrixChecks`);
     }
     const action = {
       capability: capability.id,
+      module: capability.module ?? null,
       name: item.name,
       role: item.role ?? capability.role ?? "",
       source: capability.source,
@@ -93,6 +109,9 @@ for (const capability of inventory.capabilities) {
       }
     }
     for (const routeName of item.uiRoutes) {
+      if (module && !module.uiRoutes.includes(routeName)) {
+        problems.push(`UI route "${routeName}" is not listed in module "${module.id}"`);
+      }
       const route = ui.routes.find((entry) => entry.name === routeName);
       if (!route) {
         problems.push(`required UI route "${routeName}" is missing from the sweep`);
@@ -130,11 +149,60 @@ for (const capability of inventory.capabilities) {
   }
 }
 
+const moduleResults = modules.map((module) => {
+  const missingRoutes = module.uiRoutes.filter((routeName) => !ui.routes.some((entry) => entry.name === routeName));
+  const unknownCapabilities = module.capabilities.filter((id) => !inventory.capabilities.some((entry) => entry.id === id));
+  const misplacedCapabilities = module.capabilities.filter((id) => {
+    const capability = inventory.capabilities.find((entry) => entry.id === id);
+    return capability && capability.module !== module.id;
+  });
+  for (const routeName of missingRoutes) {
+    findings.push({
+      module: module.id,
+      action: "module route",
+      classification: "suspected gap",
+      source: module.source ?? null,
+      detail: `declared UI route "${routeName}" is missing from the sweep`,
+    });
+  }
+  for (const id of unknownCapabilities) {
+    findings.push({
+      module: module.id,
+      action: "module inventory",
+      classification: "suspected gap",
+      source: module.source ?? null,
+      detail: `module references unknown capability "${id}"`,
+    });
+  }
+  for (const id of misplacedCapabilities) {
+    findings.push({
+      module: module.id,
+      capability: id,
+      action: "module inventory",
+      classification: "suspected gap",
+      source: module.source ?? null,
+      detail: `capability "${id}" points to a different module`,
+    });
+  }
+  const actions = actionResults.filter((action) => action.module === module.id);
+  return {
+    id: module.id,
+    name: module.name,
+    expectedUiRoutes: module.uiRoutes,
+    missingUiRoutes: missingRoutes,
+    capabilities: module.capabilities,
+    actions: actions.length,
+    passedActions: actions.filter((action) => action.pass).length,
+    gaps: findings.filter((entry) => entry.module === module.id || actions.some((action) => action.capability === entry.capability && action.module === module.id)).length,
+  };
+});
+
 const evidence = {
   generatedAt: new Date().toISOString(),
   inventory: args.inventory,
   totals: {
     capabilities: inventory.capabilities.length,
+    modules: modules.length,
     actions: actionResults.length,
     passed: actionResults.filter((action) => action.pass).length,
     findings: findings.length,
@@ -142,6 +210,7 @@ const evidence = {
     suspectedGaps: findings.filter((entry) => entry.classification === "suspected gap").length,
     decisionsNeeded: findings.filter((entry) => entry.classification === "decision needed").length,
   },
+  modules: moduleResults,
   actions: actionResults,
   findings,
 };

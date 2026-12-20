@@ -305,6 +305,41 @@ try {
       taggedEvidence.checks[3].tags.includes("probe:race"),
     taggedEvidence.checks.map((entry) => entry.tags),
   );
+  const completedFlowSuite = createSuite({ name: "flow-complete", outFile: join(work, "flow-complete.json") });
+  const completedFlow = completedFlowSuite.flow("order-create", ["open-form", "submit", "reload-and-verify"]);
+  completedFlow.step("open-form", true);
+  completedFlow.step("submit", true);
+  completedFlow.step("reload-and-verify", true);
+  completedFlow.complete("order is persisted and visible", true);
+  completedFlowSuite.write();
+  const completedFlowEvidence = JSON.parse(readFileSync(join(work, "flow-complete.json"), "utf8"));
+  check(
+    "flow journal records ordered steps through a verified terminal state",
+    completedFlowEvidence.flows[0].status === "completed" &&
+      completedFlowEvidence.flows[0].steps.every((step) => step.status === "passed") &&
+      completedFlowEvidence.checks.some((entry) => entry.tags?.includes("feature:order-create")),
+    completedFlowEvidence.flows[0],
+  );
+  const interruptedFlowSuite = createSuite({ name: "flow-interrupted", outFile: join(work, "flow-interrupted.json") });
+  const interruptedFlow = interruptedFlowSuite.flow("order-create", ["open-form", "submit", "reload-and-verify"]);
+  interruptedFlow.step("open-form", true);
+  const interruptedJournal = JSON.parse(readFileSync(join(work, "flow-interrupted.json.flows.json"), "utf8"));
+  writeFileSync(join(work, "flow-interrupted-evidence.json"), JSON.stringify({ checks: [], flows: interruptedJournal.flows }));
+  writeFileSync(join(work, "flow-coverage.json"), JSON.stringify({
+    requireFlowCompletion: true,
+    features: { "order-create": 1 },
+  }));
+  const unfinishedFlowCoverage = node([
+    join(here, "check-coverage.mjs"),
+    "--evidence", join(work, "flow-interrupted-evidence.json"),
+    "--coverage", join(work, "flow-coverage.json"),
+    "--flows", join(work, "flow-interrupted.json.flows.json"),
+  ]);
+  check(
+    "flow coverage fails closed when an interrupted journey has not reached its terminal step",
+    unfinishedFlowCoverage.status === 1 && unfinishedFlowCoverage.out.includes('flow ended as "running" at "open-form"'),
+    unfinishedFlowCoverage.out.slice(-300),
+  );
 
   // Real-time: a stream and a socket, collected without a browser.
   const events = await collectSse(`${baseUrl}/api/events`);
@@ -464,6 +499,33 @@ try {
   check("budgets fail on a breach", budgetFail.status === 1 && budgetFail.out.includes("BREACH"), budgetFail.out.slice(0, 200));
   const budgetPass = node([join(here, "check-budgets.mjs"), "--evidence", join(work, "perf.json"), "--budgets", join(work, "budgets-pass.json")]);
   check("budgets pass under the limit", budgetPass.status === 0, budgetPass.out.slice(0, 200));
+  writeFileSync(join(work, "perf-audit.json"), JSON.stringify({
+    performance: {
+      "GET /api/items": { path: "/api/items", medianMs: 100, p95Ms: 600, maxMs: 1200, samples: 20 },
+    },
+  }));
+  writeFileSync(join(work, "perf-audit-ui.json"), JSON.stringify({
+    routes: [{ name: "items", path: "/items", navigationTiming: { responseStartMs: 1200, domInteractiveMs: 2400, domContentLoadedMs: 3600, loadEventMs: 5600 } }],
+  }));
+  writeFileSync(join(work, "perf-audit-scaled.json"), JSON.stringify({
+    performance: { "GET /api/items": { medianMs: 200, p95Ms: 1200, maxMs: 1500, samples: 20 } },
+  }));
+  const performanceAudit = node([
+    join(here, "performance-audit.mjs"),
+    "--evidence", join(work, "perf-audit.json"),
+    "--ui", join(work, "perf-audit-ui.json"),
+    "--scaled", join(work, "perf-audit-scaled.json"),
+    "--out", join(work, "performance-audit-out.json"),
+  ]);
+  const performanceAuditEvidence = JSON.parse(readFileSync(join(work, "performance-audit-out.json"), "utf8"));
+  check(
+    "performance audit ranks endpoint and UI bottleneck signals from measured evidence",
+    performanceAudit.status === 0 &&
+      performanceAuditEvidence.endpoints[0].flags.includes("high-tail-variance") &&
+      performanceAuditEvidence.endpoints[0].flags.includes("dataset-growth-regression") &&
+      performanceAuditEvidence.routes[0].flags.includes("slow-load-event"),
+    performanceAudit.out.slice(-300),
+  );
 
   // ------------------------------------------------------------- openapi
   const spec = {
@@ -871,8 +933,15 @@ try {
 
   // -------------------------------------------------- product capabilities
   const capabilityInventory = {
+    modules: [{
+      id: "catalog",
+      name: "Product catalogue",
+      uiRoutes: ["products", "product-edit"],
+      capabilities: ["manage-products"],
+    }],
     capabilities: [{
       id: "manage-products",
+      module: "catalog",
       intent: "Operators can manage products",
       source: { type: "user-story", reference: "US-42: operators manage the product catalogue" },
       role: "operator",
@@ -914,7 +983,15 @@ try {
     "--out", join(work, "capability-gaps.json"),
   ];
   const capabilityPass = node(capabilityArgs);
-  check("capability gate proves all source-backed CRUD actions across UI/API/matrix", capabilityPass.status === 0 && capabilityPass.out.includes("4/4 capability actions proven"), capabilityPass.out.slice(-300));
+  const capabilityPassEvidence = JSON.parse(readFileSync(join(work, "capability-gaps.json"), "utf8"));
+  check("capability gate proves and groups CRUD actions by module", capabilityPass.status === 0 && capabilityPass.out.includes("4/4 capability actions proven") && capabilityPassEvidence.modules[0].id === "catalog" && capabilityPassEvidence.modules[0].passedActions === 4, capabilityPass.out.slice(-300));
+  writeFileSync(join(work, "capabilities.json"), JSON.stringify({
+    ...capabilityInventory,
+    modules: [{ ...capabilityInventory.modules[0], uiRoutes: [...capabilityInventory.modules[0].uiRoutes, "product-audit"] }],
+  }));
+  const capabilityModuleGap = node(capabilityArgs);
+  check("capability gate reports a missing route within a declared module", capabilityModuleGap.status === 0 && JSON.parse(readFileSync(join(work, "capability-gaps.json"), "utf8")).findings.some((item) => item.module === "catalog" && item.action === "module route"), capabilityModuleGap.out.slice(-350));
+  writeFileSync(join(work, "capabilities.json"), JSON.stringify(capabilityInventory));
   writeFileSync(join(work, "capability-api.json"), JSON.stringify({
     endpoints: capabilityApi.endpoints.filter((endpoint) => endpoint.method !== "DELETE"),
   }));
