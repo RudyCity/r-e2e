@@ -67,12 +67,58 @@ function substitute(value, vars) {
 }
 
 const CONTRAST = `JSON.stringify((function () {
+  function oklchToRgb(L, C, H) {
+    if (L > 1) L = L / 100;
+    var h = H * Math.PI / 180;
+    var a = C * Math.cos(h);
+    var b = C * Math.sin(h);
+    var l_ = L + 0.3963377774 * a + 0.2158037573 * b;
+    var m_ = L - 0.1055613458 * a - 0.0638541728 * b;
+    var s_ = L - 0.0894841775 * a - 1.2914855480 * b;
+    var l = l_ * l_ * l_, m = m_ * m_ * m_, s = s_ * s_ * s_;
+    var lin = [
+      4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+      -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+      -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
+    ];
+    return lin.map(function (c) {
+      var v = c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(Math.max(c, 0), 1 / 2.4) - 0.055;
+      return Math.max(0, Math.min(255, Math.round(v * 255)));
+    });
+  }
   function parseColor(value) {
-    var match = /rgba?\\(([^)]+)\\)/.exec(value || "");
-    if (!match) return null;
-    var parts = match[1].split(",").map(function (part) { return parseFloat(part.trim()); });
-    if (parts.length < 3) return null;
-    return { r: parts[0], g: parts[1], b: parts[2], a: parts.length > 3 ? parts[3] : 1 };
+    var raw = String(value || "").trim();
+    var match = /rgba?\\(([^)]+)\\)/.exec(raw);
+    if (match) {
+      var parts = match[1].split(",").map(function (part) { return parseFloat(part.trim()); });
+      if (parts.length < 3) return null;
+      return { r: parts[0], g: parts[1], b: parts[2], a: parts.length > 3 ? parts[3] : 1 };
+    }
+    match = /color\\(srgb\\s+([\\d.]+)\\s+([\\d.]+)\\s+([\\d.]+)(?:\\s*\\/\\s*([\\d.]+))?\\)/i.exec(raw);
+    if (match) {
+      return {
+        r: parseFloat(match[1]) * 255,
+        g: parseFloat(match[2]) * 255,
+        b: parseFloat(match[3]) * 255,
+        a: match[4] === undefined ? 1 : parseFloat(match[4])
+      };
+    }
+    match = /oklch\\(\\s*([\\d.]+)(%?)[\\s,]+([\\d.]+)[\\s,]+([\\d.]+)(?:\\s*\\/\\s*([\\d.]+))?\\s*\\)/i.exec(raw);
+    if (match) {
+      var rgb = oklchToRgb(parseFloat(match[1]), parseFloat(match[3]), parseFloat(match[4]));
+      return { r: rgb[0], g: rgb[1], b: rgb[2], a: match[5] === undefined ? 1 : parseFloat(match[5]) };
+    }
+    // Last resort: let Chrome normalize keywords and mixed syntax to a hex value.
+    try {
+      var canvas = document.createElement("canvas").getContext("2d");
+      canvas.fillStyle = "#000";
+      canvas.fillStyle = raw;
+      var normalized = String(canvas.fillStyle);
+      if (normalized !== raw) return parseColor(normalized);
+    } catch (error) {
+      return null;
+    }
+    return null;
   }
   function channel(value) {
     var c = value / 255;
@@ -320,3 +366,4 @@ writeFileSync(resolve(args.out), JSON.stringify(payload, null, 2));
 console.log(`\n${payload.totals.passed}/${payload.totals.routes} routes passed the accessibility gate`);
 console.log(`evidence: ${args.out}`);
 if (failed.length > 0) process.exit(1);
+

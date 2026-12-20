@@ -141,7 +141,7 @@ node scripts/a11y.mjs --base "$BASE_URL" --routes .e2e/routes.json \
   --out tmp/e2e/a11y.json --shots tmp/shots/a11y --sign-in
 ```
 
-- Contrast is computed from the rendered foreground and the first opaque ancestor background: 4.5:1 normal, 3:1 large (24px, or 18.66px bold). Text over a background image is reported as unchecked instead of guessed.
+- Contrast is computed from the rendered foreground and the first opaque ancestor background: 4.5:1 normal, 3:1 large (24px, or 18.66px bold). Text over a background image is reported as unchecked instead of guessed. Computed colors in `oklch()` and `color(srgb ...)` are converted to sRGB (with a canvas normalization fallback) so Tailwind v4 tokens do not become false failures. State-audit exits explicitly after writing evidence so a slow Chrome teardown cannot mask the gate status.
 - Focus walks Tab and records the sequence. Focus that drops to `<body>` before any control is a failure; leaving the document after the last control is a normal wrap.
 - Reflow: 320x800 must not need horizontal scrolling.
 - Reduced motion: long animations under `prefers-reduced-motion: reduce` are reported; `--strict-motion` fails on them.

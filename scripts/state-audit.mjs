@@ -90,6 +90,22 @@ try {
     });
   }
 
+  // Session-scoped application state (for example the active Store of the
+  // Smart Seller tab) cannot be expressed by a login form. Seed it only when
+  // the adapter config declares it, then reload so the SPA reads it.
+  const storageEntries = Object.entries(config.storage ?? {});
+  if (storageEntries.length > 0) {
+    const sets = storageEntries
+      .map(([key, value]) => `sessionStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(String(value))});`)
+      .join("");
+    await browser.evaluateJson(`JSON.stringify((function () { ${sets} return true; })())`);
+    await browser.goto(`${base}${config.login?.path ?? "/login"}`, {
+      path: config.login?.path ?? "/login",
+      settleMs: 500,
+      pathTimeoutMs: 6000,
+    }).catch(() => undefined);
+  }
+
   for (const state of config.states ?? []) {
     await browser.intercept(state.mock ? [state.mock] : []);
     let measure = null;
@@ -160,5 +176,8 @@ try {
   console.log(`evidence: ${args.out}`);
   if (failed.length > 0) process.exitCode = 1;
 } finally {
-  await browser.close();
+  await browser.close().catch(() => undefined);
 }
+// Bun can report an unsettled top-level await when Chrome closes slowly; the
+// evidence is already written, so exit explicitly with the gate status.
+process.exit(process.exitCode ?? 0);

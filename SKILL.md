@@ -2,7 +2,7 @@
 name: r-e2e
 description: "Universal end-to-end verification for a running web app. Use whenever the user asks to test every feature end to end, run a full release check, verify a whole user journey from empty state to a published result, hunt bugs and bottlenecks, produce a screenshot report, or prove a build is ready for handover. Works for any stack because it reads a project adapter for the start commands, roles, routes, critical flows, and data policy, then runs an API matrix, destructive probes on database copies, a browser and mobile sweep, a performance pass, and a written report."
 whenToUse: "Use for end-to-end testing, release verification, full-feature acceptance, regression across a user journey, bug and bottleneck hunting, screenshot evidence, or a pre-handover quality gate on any web application."
-version: 1.13.0
+version: 1.13.1
 ---
 
 # r-e2e: universal end-to-end verification
@@ -356,7 +356,7 @@ Then force the loading, empty, and error states through request interception:
 node scripts/state-audit.mjs --config .e2e/states.json --out tmp/e2e/states.json --sign-in
 ```
 
-The Fetch domain replaces a matching API response with an empty body, a failure, or a delayed body inside the page. No proxy process is involved and the real API is untouched. A screen that only works with data is not finished.
+The Fetch domain replaces a matching API response with an empty body, a failure, or a delayed body inside the page. No proxy process is involved and the real API is untouched. A screen that only works with data is not finished. When a screen depends on session-scoped client state (for example the active store of a multi-store SPA), declare `storage` in the states config: after sign-in the keys are written to `sessionStorage`, the login page is reloaded, and the state is forced in that session.
 
 For a race that appears intermittently, repeat the probe, resetting the dataset between repeats, and report flaky checks:
 
