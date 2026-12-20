@@ -13,11 +13,67 @@ import { at, collectPages, collectSse, collectWs, concurrent, createClient, crea
 import { compareShapes, isBreaking, shapeOf, shapeOfMany } from "./lib/shape.mjs";
 import { changedTiles, decodePng, diffPng, encodePng } from "./lib/png.mjs";
 import { validateShape } from "./lib/openapi.mjs";
+import { apiRequestEvidence, summarizeNetwork } from "./lib/network.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const work = join(here, "..", "tmp", "selftest");
 const fixturePassword = ["fixture", "pass"].join("-");
 const wrongPassword = ["no", "pe"].join("");
+const apiEvidence = apiRequestEvidence(
+  [
+    { url: "http://127.0.0.1:3000/api/items?token=secret", method: "POST", status: 201, type: "Fetch" },
+    { url: "http://127.0.0.1:3000/api/items?search=x", method: "GET", status: 0, type: "Fetch", failureText: "net::ERR_ABORTED" },
+    { url: "http://127.0.0.1:3000/api/items", request: { method: "GET" }, status: 503, resourceType: "XHR", failure: "server error" },
+    { url: "http://127.0.0.1:3000/image.png", status: 200, type: "Image" },
+    { url: "https://third-party.example/api", method: "GET", status: 200, type: "Fetch" },
+  ],
+  "http://127.0.0.1:3000",
+);
+if (
+  apiEvidence.length !== 3 ||
+  apiEvidence[0].path !== "/api/items" ||
+  apiEvidence[0].status !== 201 ||
+  apiEvidence[1].pending !== true ||
+  apiEvidence[2].failure !== "server error" ||
+  JSON.stringify(apiEvidence).includes("secret")
+) {
+  throw new Error(`UI API request evidence contract failed: ${JSON.stringify(apiEvidence)}`);
+}
+console.log("PASS  UI API evidence records same-origin Fetch/XHR without query values");
+const splitOriginEvidence = apiRequestEvidence(
+  [
+    { url: "http://127.0.0.1:3001/api/items?token=secret", method: "GET", status: 200, type: "Fetch" },
+    { url: "http://127.0.0.1:3002/api/items", method: "GET", status: 200, type: "Fetch" },
+    { url: "https://third-party.example/api/items", method: "GET", status: 200, type: "XHR" },
+  ],
+  "http://127.0.0.1:3000",
+  ["http://127.0.0.1:3001"],
+);
+if (
+  splitOriginEvidence.length !== 1 ||
+  splitOriginEvidence[0].path !== "/api/items" ||
+  JSON.stringify(splitOriginEvidence).includes("secret")
+) {
+  throw new Error(`explicit API-origin allowlist contract failed: ${JSON.stringify(splitOriginEvidence)}`);
+}
+let rejectedApiOrigin = false;
+try {
+  apiRequestEvidence([], "http://127.0.0.1:3000", ["http://127.0.0.1:3001/api"]);
+} catch (error) {
+  rejectedApiOrigin = error instanceof TypeError;
+}
+if (!rejectedApiOrigin) throw new Error("API origin allowlist accepted a path instead of an exact origin");
+console.log("PASS  explicit API origins are captured by exact allowlist only");
+const networkCounts = summarizeNetwork([
+  { status: 0, failure: "net::ERR_ABORTED" },
+  { status: 0, failure: "net::ERR_CONNECTION_RESET" },
+  { status: 404 },
+  { status: 503 },
+]);
+if (networkCounts.pending !== 1 || networkCounts.networkErrors !== 1 || networkCounts.clientErrors !== 1 || networkCounts.serverErrors !== 1) {
+  throw new Error(`network classification contract failed: ${JSON.stringify(networkCounts)}`);
+}
+console.log("PASS  cancelled fetches are pending, distinct from network failures");
 rmSync(work, { recursive: true, force: true });
 mkdirSync(work, { recursive: true });
 
@@ -594,6 +650,277 @@ try {
   const emptyCheckOk = galleryRun(["--shots", join(galleryRoot, "empty"), "--allow-empty"]);
   check("check-gallery allows an empty gallery only when asked", emptyCheckOk.status === 0, emptyCheckOk.out.slice(0, 200));
 
+  // ------------------------------------------------------ UI/API coverage
+  const uiApiUi = {
+    routes: [
+      { name: "items", network: { apiRequests: [
+        { method: "GET", path: "/api/items", status: 200 },
+        { method: "GET", path: "/api/items", status: 0, pending: true },
+        { method: "POST", path: "/api/items", status: 201 },
+      ] } },
+      { name: "item-detail", network: { apiRequests: [
+        { method: "GET", path: "/api/items/42", status: 200 },
+      ] } },
+    ],
+  };
+  const uiApiMatrix = {
+    checks: [
+      { label: "items list is readable", pass: true },
+      { label: "item is created", pass: true },
+      { label: "item can be read back", pass: true },
+      { label: "item name is accepted", pass: true },
+      { label: "item name is rejected when invalid", pass: true },
+      { label: "item name boundary is enforced", pass: true },
+      { label: "item id is valid", pass: true },
+      { label: "item id is rejected when invalid", pass: true },
+      { label: "item id boundary is enforced", pass: true },
+    ],
+  };
+  const uiApiContract = {
+    endpoints: [
+      { name: "list items", method: "GET", path: "/api/items", expectedStatuses: [200], uiRoutes: ["items"], matrixChecks: ["items list is readable"] },
+      { name: "create item", method: "POST", path: "/api/items", expectedStatuses: [201], uiRoutes: ["items"], matrixChecks: ["item is created"], parameterChecks: [{ in: "body", name: "name", cases: [
+        { kind: "valid", matrixChecks: ["item name is accepted"] },
+        { kind: "invalid", matrixChecks: ["item name is rejected when invalid"] },
+        { kind: "boundary", matrixChecks: ["item name boundary is enforced"] },
+      ] }] },
+      { name: "read item", method: "GET", path: "/api/items/{id}", expectedStatuses: [200], uiRoutes: ["item-detail"], matrixChecks: ["item can be read back"], parameterChecks: [{ in: "path", name: "id", cases: [
+        { kind: "valid", matrixChecks: ["item id is valid"] },
+        { kind: "invalid", matrixChecks: ["item id is rejected when invalid"] },
+        { kind: "boundary", matrixChecks: ["item id boundary is enforced"] },
+      ] }] },
+    ],
+  };
+  const uiApiSpec = {
+    openapi: "3.0.0",
+    paths: {
+      "/api/items": {
+        get: { operationId: "listItems" },
+        post: {
+          operationId: "createItem",
+          requestBody: { content: { "application/json": { schema: { type: "object", properties: { name: { type: "string" } } } } } },
+        },
+      },
+      "/api/items/{id}": {
+        parameters: [{ in: "path", name: "id", required: true, schema: { type: "string" } }],
+        get: { operationId: "readItem" },
+      },
+    },
+  };
+  for (const [name, value] of Object.entries({
+    "ui-api-ui.json": uiApiUi,
+    "ui-api-matrix.json": uiApiMatrix,
+    "ui-api-contract.json": uiApiContract,
+    "ui-api-spec.json": uiApiSpec,
+  })) {
+    writeFileSync(join(work, name), JSON.stringify(value));
+  }
+  const uiApiArgs = [
+    join(here, "check-ui-api.mjs"),
+    "--ui", join(work, "ui-api-ui.json"),
+    "--matrix", join(work, "ui-api-matrix.json"),
+    "--contract", join(work, "ui-api-contract.json"),
+    "--spec", join(work, "ui-api-spec.json"),
+    "--out", join(work, "ui-api-evidence.json"),
+  ];
+  const uiApiPass = node(uiApiArgs);
+  check("UI/API gate accepts observed endpoints with passing matrix assertions and path parameters", uiApiPass.status === 0 && uiApiPass.out.includes("0 UI/API coverage violation"), uiApiPass.out.slice(-300));
+  writeFileSync(join(work, "ui-api-contract.json"), JSON.stringify({
+    endpoints: uiApiContract.endpoints.map((endpoint) => endpoint.name === "read item" ? { ...endpoint, parameterChecks: [] } : endpoint),
+  }));
+  const uiApiMissingParameter = node(uiApiArgs);
+  check("UI/API gate rejects an OpenAPI parameter without explicit matrix coverage", uiApiMissingParameter.status === 1 && uiApiMissingParameter.out.includes('OpenAPI parameter "path:id" has no parameterChecks entry'), uiApiMissingParameter.out.slice(-300));
+  writeFileSync(join(work, "ui-api-contract.json"), JSON.stringify(uiApiContract));
+  writeFileSync(join(work, "ui-api-ui.json"), JSON.stringify({
+    routes: [{ name: "items", network: { apiRequests: [{ method: "GET", path: "/api/items", status: 0, pending: true }] } }],
+  }));
+  writeFileSync(join(work, "ui-api-contract.json"), JSON.stringify({ endpoints: [uiApiContract.endpoints[0]] }));
+  const uiApiPendingOnly = node(uiApiArgs);
+  check("UI/API gate rejects a route with only pending requests", uiApiPendingOnly.status === 1 && uiApiPendingOnly.out.includes("only produced pending requests"), uiApiPendingOnly.out.slice(-250));
+  writeFileSync(join(work, "ui-api-ui.json"), JSON.stringify(uiApiUi));
+  writeFileSync(join(work, "ui-api-spec.json"), JSON.stringify({
+    ...uiApiSpec,
+    paths: { ...uiApiSpec.paths, "/api/items/{id}": { ...uiApiSpec.paths["/api/items/{id}"], delete: { operationId: "deleteItem" } } },
+  }));
+  const uiApiSpecMissing = node(uiApiArgs);
+  check("UI/API gate rejects an OpenAPI operation missing from the required contract", uiApiSpecMissing.status === 1 && uiApiSpecMissing.out.includes('operation "deleteItem" is not declared'), uiApiSpecMissing.out.slice(-300));
+  writeFileSync(join(work, "ui-api-ui.json"), JSON.stringify(uiApiUi));
+  writeFileSync(join(work, "ui-api-matrix.json"), JSON.stringify({
+    checks: [...uiApiMatrix.checks, { label: "item is deleted", pass: true }],
+  }));
+  writeFileSync(join(work, "ui-api-contract.json"), JSON.stringify({
+    endpoints: [...uiApiContract.endpoints, {
+      name: "delete item",
+      method: "DELETE",
+      path: "/api/items/{id}",
+      expectedStatuses: [204],
+      uiRoutes: [],
+      matrixChecks: ["item is deleted"],
+      parameterChecks: [{ in: "path", name: "id", cases: [
+        { kind: "valid", matrixChecks: ["item id is valid"] },
+        { kind: "invalid", matrixChecks: ["item id is rejected when invalid"] },
+        { kind: "boundary", matrixChecks: ["item id boundary is enforced"] },
+      ] }],
+    }],
+  }));
+  const uiApiSpecComplete = node(uiApiArgs);
+  check("UI/API gate accepts full OpenAPI coverage including explicitly non-UI operations", uiApiSpecComplete.status === 0 && uiApiSpecComplete.out.includes("0 UI/API coverage violation"), uiApiSpecComplete.out.slice(-300));
+  writeFileSync(join(work, "ui-api-spec.json"), JSON.stringify(uiApiSpec));
+  writeFileSync(join(work, "ui-api-contract.json"), JSON.stringify({
+    endpoints: [...uiApiContract.endpoints, {
+      name: "not in OpenAPI",
+      method: "DELETE",
+      path: "/api/items/{id}",
+      expectedStatuses: [204],
+      uiRoutes: [],
+      matrixChecks: ["item is deleted"],
+    }],
+  }));
+  const uiApiExtraContract = node(uiApiArgs);
+  check("UI/API gate rejects a contract endpoint absent from OpenAPI", uiApiExtraContract.status === 1 && uiApiExtraContract.out.includes("declared endpoint is not an OpenAPI operation"), uiApiExtraContract.out.slice(-250));
+  writeFileSync(join(work, "ui-api-spec.json"), JSON.stringify({
+    ...uiApiSpec,
+    paths: { ...uiApiSpec.paths, "/api/items/{id}": { get: { operationId: "readItem" } } },
+  }));
+  writeFileSync(join(work, "ui-api-contract.json"), JSON.stringify({
+    endpoints: [uiApiContract.endpoints[0], {
+      ...uiApiContract.endpoints[1],
+      uiRoutes: ["item-detail"],
+      matrixChecks: ["missing matrix assertion"],
+    }],
+  }));
+  const uiApiMissing = node(uiApiArgs);
+  check("UI/API gate fails when the declared UI route or matrix assertion is missing", uiApiMissing.status === 1 && uiApiMissing.out.includes("not observed from UI route") && uiApiMissing.out.includes("is missing"), uiApiMissing.out.slice(-350));
+  writeFileSync(join(work, "ui-api-matrix.json"), JSON.stringify({
+    checks: [
+      { label: "items list is readable", pass: false },
+      { label: "item is created", pass: true },
+      { label: "item can be read back", pass: true },
+    ],
+  }));
+  writeFileSync(join(work, "ui-api-contract.json"), JSON.stringify({ endpoints: [uiApiContract.endpoints[0]] }));
+  const uiApiFailedMatrix = node(uiApiArgs);
+  check("UI/API gate rejects a failed matrix assertion", uiApiFailedMatrix.status === 1 && uiApiFailedMatrix.out.includes("did not pass"), uiApiFailedMatrix.out.slice(-250));
+  writeFileSync(join(work, "ui-api-matrix.json"), JSON.stringify(uiApiMatrix));
+  writeFileSync(join(work, "ui-api-contract.json"), JSON.stringify({
+    endpoints: [{ ...uiApiContract.endpoints[0], expectedStatuses: [204] }],
+  }));
+  const uiApiStatus = node(uiApiArgs);
+  check("UI/API gate fails when an observed endpoint status differs from its contract", uiApiStatus.status === 1 && uiApiStatus.out.includes("expected 204"), uiApiStatus.out.slice(-250));
+  writeFileSync(join(work, "ui-api-ui.json"), JSON.stringify({
+    routes: [{ name: "items", network: { apiRequests: [
+      { method: "GET", path: "/api/items", status: 200 },
+      { method: "GET", path: "/api/items", status: 500 },
+    ] } }],
+  }));
+  writeFileSync(join(work, "ui-api-contract.json"), JSON.stringify({ endpoints: [uiApiContract.endpoints[0]] }));
+  const uiApiMixedStatus = node(uiApiArgs);
+  check("UI/API gate rejects an unexpected status even when another request passed", uiApiMixedStatus.status === 1 && uiApiMixedStatus.out.includes("returned status(es) 200, 500"), uiApiMixedStatus.out.slice(-250));
+  writeFileSync(join(work, "ui-api-ui.json"), JSON.stringify(uiApiUi));
+  writeFileSync(join(work, "ui-api-matrix.json"), JSON.stringify({
+    checks: [...uiApiMatrix.checks, { label: "items list is readable", pass: false }],
+  }));
+  writeFileSync(join(work, "ui-api-contract.json"), JSON.stringify({ endpoints: [uiApiContract.endpoints[0]] }));
+  const uiApiDuplicateLabel = node(uiApiArgs);
+  check("UI/API gate requires every matching matrix assertion label to pass", uiApiDuplicateLabel.status === 1 && uiApiDuplicateLabel.out.includes("for every matching check"), uiApiDuplicateLabel.out.slice(-250));
+  writeFileSync(join(work, "ui-api-matrix.json"), JSON.stringify(uiApiMatrix));
+  writeFileSync(join(work, "ui-api-spec.json"), JSON.stringify({
+    ...uiApiSpec,
+    webhooks: { itemChanged: { post: { operationId: "itemChanged" } } },
+  }));
+  const uiApiWebhookSpec = node(uiApiArgs);
+  check("UI/API gate refuses OpenAPI webhooks that it does not enumerate", uiApiWebhookSpec.status === 1 && uiApiWebhookSpec.out.includes("webhooks are not path operations"), uiApiWebhookSpec.out.slice(-250));
+  writeFileSync(join(work, "ui-api-spec.json"), JSON.stringify({
+    ...uiApiSpec,
+    paths: {
+      ...uiApiSpec.paths,
+      "/api/items": {
+        ...uiApiSpec.paths["/api/items"],
+        get: {
+          ...uiApiSpec.paths["/api/items"].get,
+          callbacks: {
+            onDone: {
+              "{$request.body#/callbackUrl}": { post: { operationId: "done" } },
+            },
+          },
+        },
+      },
+    },
+  }));
+  const uiApiCallbackSpec = node(uiApiArgs);
+  check("UI/API gate refuses callbacks that it does not enumerate", uiApiCallbackSpec.status === 1 && uiApiCallbackSpec.out.includes("callbacks under GET /api/items are not path operations"), uiApiCallbackSpec.out.slice(-250));
+  writeFileSync(join(work, "ui-api-spec.json"), JSON.stringify(uiApiSpec));
+  writeFileSync(join(work, "ui-api-ui.json"), JSON.stringify({
+    routes: [...uiApiUi.routes, {
+      name: "items",
+      network: { apiRequests: [{ method: "PATCH", path: "/api/items/42", status: 200 }] },
+    }],
+  }));
+  writeFileSync(join(work, "ui-api-contract.json"), JSON.stringify({
+    endpoints: [...uiApiContract.endpoints, {
+      name: "unvisited API",
+      method: "DELETE",
+      path: "/api/items/{id}",
+      expectedStatuses: [204],
+      uiRoutes: ["items"],
+      matrixChecks: ["item is deleted"],
+    }],
+  }));
+  const uiApiUnvisited = node(uiApiArgs);
+  check("UI/API gate fails on unobserved required and undeclared observed endpoints", uiApiUnvisited.status === 1 && uiApiUnvisited.out.includes("not observed from UI route") && uiApiUnvisited.out.includes("observed from UI route") && uiApiUnvisited.out.includes("not declared"), uiApiUnvisited.out.slice(-400));
+
+  // -------------------------------------------------- product capabilities
+  const capabilityInventory = {
+    capabilities: [{
+      id: "manage-products",
+      intent: "Operators can manage products",
+      source: { type: "user-story", reference: "US-42: operators manage the product catalogue" },
+      role: "operator",
+      actions: [
+        { name: "list", uiRoutes: ["products"], endpoint: "GET /api/products", matrixChecks: ["products listed"] },
+        { name: "create", uiRoutes: ["products"], endpoint: "POST /api/products", matrixChecks: ["product created"] },
+        { name: "update", uiRoutes: ["product-edit"], endpoint: "PATCH /api/products/{id}", matrixChecks: ["product updated"] },
+        { name: "delete", uiRoutes: ["products"], endpoint: "DELETE /api/products/{id}", matrixChecks: ["product deleted"] },
+      ],
+    }],
+  };
+  const capabilityUi = { routes: [
+    { name: "products", network: { apiRequests: [
+      { method: "GET", path: "/api/products", status: 200 },
+      { method: "POST", path: "/api/products", status: 201 },
+      { method: "DELETE", path: "/api/products/42", status: 204 },
+    ] } },
+    { name: "product-edit", network: { apiRequests: [{ method: "PATCH", path: "/api/products/42", status: 200 }] } },
+  ] };
+  const capabilityMatrix = { checks: ["products listed", "product created", "product updated", "product deleted"].map((label) => ({ label, pass: true })) };
+  const capabilityApi = { endpoints: [
+    { method: "GET", path: "/api/products", uiRoutes: ["products"], observed: [{ route: "products", method: "GET", path: "/api/products" }], violations: [] },
+    { method: "POST", path: "/api/products", uiRoutes: ["products"], observed: [{ route: "products", method: "POST", path: "/api/products" }], violations: [] },
+    { method: "PATCH", path: "/api/products/{id}", uiRoutes: ["product-edit"], observed: [{ route: "product-edit", method: "PATCH", path: "/api/products/42" }], violations: [] },
+    { method: "DELETE", path: "/api/products/{id}", uiRoutes: ["products"], observed: [{ route: "products", method: "DELETE", path: "/api/products/42" }], violations: [] },
+  ] };
+  for (const [name, value] of Object.entries({
+    "capabilities.json": capabilityInventory,
+    "capability-ui.json": capabilityUi,
+    "capability-matrix.json": capabilityMatrix,
+    "capability-api.json": capabilityApi,
+  })) writeFileSync(join(work, name), JSON.stringify(value));
+  const capabilityArgs = [
+    join(here, "check-capabilities.mjs"),
+    "--inventory", join(work, "capabilities.json"),
+    "--ui", join(work, "capability-ui.json"),
+    "--matrix", join(work, "capability-matrix.json"),
+    "--api", join(work, "capability-api.json"),
+    "--out", join(work, "capability-gaps.json"),
+  ];
+  const capabilityPass = node(capabilityArgs);
+  check("capability gate proves all source-backed CRUD actions across UI/API/matrix", capabilityPass.status === 0 && capabilityPass.out.includes("4/4 capability actions proven"), capabilityPass.out.slice(-300));
+  writeFileSync(join(work, "capability-api.json"), JSON.stringify({
+    endpoints: capabilityApi.endpoints.filter((endpoint) => endpoint.method !== "DELETE"),
+  }));
+  const capabilityMissingDelete = node(capabilityArgs);
+  check("capability gate reports a source-backed missing delete endpoint as a confirmed gap", capabilityMissingDelete.status === 1 && capabilityMissingDelete.out.includes("CONFIRMED GAP  manage-products/delete") && capabilityMissingDelete.out.includes("required API operation DELETE"), capabilityMissingDelete.out.slice(-350));
+
   // ------------------------------------------------------------- canary
   const canaryPath = join(here, "..", "fixtures", "canary", "check.mjs");
   if (existsSync(canaryPath)) {
@@ -751,7 +1078,7 @@ try {
   // ---------------------------------------------------------------- init
   const adapterDir = join(work, "adapter");
   const initFirst = node([join(here, "init.mjs"), "--dir", adapterDir]);
-  check("init scaffolds the adapter templates", initFirst.status === 0 && existsSync(join(adapterDir, "PROJECT.md")) && existsSync(join(adapterDir, "security-headers.json")), initFirst.out.slice(0, 300));
+  check("init scaffolds the adapter templates", initFirst.status === 0 && existsSync(join(adapterDir, "PROJECT.md")) && existsSync(join(adapterDir, "security-headers.json")) && existsSync(join(adapterDir, "ui-api-coverage.json")) && existsSync(join(adapterDir, "product-capabilities.json")), initFirst.out.slice(0, 300));
   writeFileSync(join(adapterDir, "routes.json"), "hand edited");
   const initSecond = node([join(here, "init.mjs"), "--dir", adapterDir]);
   check("init never overwrites a hand-edited adapter file", initSecond.status === 0 && readFileSync(join(adapterDir, "routes.json"), "utf8") === "hand edited", initSecond.out.slice(0, 200));

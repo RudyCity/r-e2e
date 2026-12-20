@@ -47,9 +47,64 @@ This skill is deliberately stack-agnostic. Before any command, read `.e2e/PROJEC
 
 Also read `.e2e/run.json` when it exists. It is the project's ordered pass: freeze, typecheck, build, seed a copy, start the copy, run the matrix, run the probes, scan. `scripts/run.mjs` executes it, stops at the first failure, starts and stops background servers, checks evidence totals, and writes `tmp/e2e/run-manifest.json`.
 
+Read `.e2e/product-capabilities.json` when present before concluding that the
+declared flows are complete. Use it to compare product intent with implemented
+UI/API and test evidence; do not treat the test inventory alone as the product
+specification.
+
 If the file is missing, create it from `templates/PROJECT.md` and fill it from the repository README, compose file, or a short interview with the user. Do not guess credentials, and do not write a real secret into the adapter. It holds variable names, never values.
 
 The adapter is project-local. The reusable skill stays generic, so the same method works on the next repository.
+
+## Product capability gap analysis
+
+Before treating a test pass as feature completeness, inspect the product intent
+inventory in `.e2e/product-capabilities.json` alongside the PRD/user stories,
+routes, OpenAPI document, UI source, and matrix. The inventory is a checklist of
+expected capabilities, not a guessed CRUD policy: every expected action must
+cite its source, and a read-only entity is valid when product intent says so.
+When a source is absent or ambiguous, report a **product decision needed**, not
+a confirmed defect.
+
+For each capability action, reconcile:
+
+1. **UI:** Is there a reachable, role-appropriate route/control and a complete
+   user journey? A selector or route alone does not prove the action works.
+2. **API:** Is the required operation in OpenAPI and `.e2e/ui-api-coverage.json`,
+   observed from the expected screen when UI-triggered, and status/shape checked?
+3. **Behaviour:** Does a passing matrix assertion exercise the action and
+   verify persisted state, permissions, errors, and relevant invariants?
+4. **Parity:** Do the UI and API support the same required action and roles?
+   Flag API-only operations that have no UI only when the product intent
+   requires a UI; flag UI controls with no corresponding operation/assertion.
+
+Classify findings as **confirmed gap** (explicit source and missing evidence),
+**suspected gap** (reasonable but uncited expectation), **mismatch/defect**
+(implemented UI/API contradicts the source), or **decision needed**. For each,
+record the requirement/source, entity/action/role, missing UI/API/test evidence,
+user impact, and a proposed change. Do not silently add create/edit/delete just
+because an entity exists. Once product owners approve a suspected capability,
+add it to the inventory and coverage contract so the next run fails until it
+is implemented and proven.
+
+Run `scripts/check-capabilities.mjs` after the UI sweep, API/UI reconciliation,
+and matrix. Pass `--permissions` when role access is part of the requirement:
+
+```sh
+node scripts/check-capabilities.mjs \
+  --inventory .e2e/product-capabilities.json \
+  --ui tmp/shots/sweep.json \
+  --matrix tmp/e2e/hasil.json \
+  --api tmp/e2e/ui-api-coverage.json \
+  --permissions tmp/e2e/permissions.json \
+  --out tmp/e2e/capability-gaps.json
+```
+
+The gate checks each action against its required UI route, declared and
+observed endpoint, passing matrix assertion, and optional role evidence. It
+exits nonzero for source-backed confirmed gaps; uncited expectations are
+labeled suspected/decision-needed instead of becoming confirmed defects.
+The report does not invent features from entity names.
 
 ## Run order
 
@@ -83,6 +138,38 @@ The project adapter may tighten these defaults. It must not silently loosen them
 
 **API matrix.** Every assertion prints PASS, the evidence file reports 0 failed, and `check-coverage.mjs` reports 0 violations against `.e2e/coverage.json`: every declared area present at or above its minimum, no undeclared area, and the total not below the baseline. A total lower than the baseline means a block was skipped.
 
+**UI-to-API coverage.** Each required operation is declared in
+`.e2e/ui-api-coverage.json` with its expected statuses, UI route(s), and
+passing API-matrix assertion label(s). Run `scripts/check-ui-api.mjs` against
+the browser sweep and matrix evidence, passing `--spec openapi.json` when the
+application publishes OpenAPI. In that mode every declared OpenAPI operation
+under `paths` must appear in the contract, and extra declarations fail. OpenAPI
+`webhooks`, callbacks, and referenced path items are explicitly rejected rather
+than silently omitted; cover those with their appropriate webhook/callback
+matrix checks. It fails when a declared call was not
+observed from its required screen, a status differs, a matrix assertion is
+missing/failed, or an allowed UI Fetch/XHR was observed but not declared.
+When OpenAPI is supplied, every inline path/query/header/cookie parameter and
+every inline request-body object property must have a `parameterChecks` entry
+with passing matrix assertions for `valid`, `invalid`, and `boundary` cases.
+The gate checks that each case label exists and passes; it does not synthesize
+values or claim the tested values are exhaustive. OpenAPI parameter/request-body `$ref` entries
+are rejected until expanded inline, so they cannot silently disappear from the
+inventory.
+Same-origin calls are included by default. For a separately hosted API, list
+each exact `http(s)` origin in the routes adapter's top-level `apiOrigins`
+array; wildcard origins, URL paths, credentials, and query strings are not
+accepted. Third-party origins remain excluded unless deliberately allowlisted.
+Path parameters use `{id}`. Operations that are not initiated by a UI (such as
+inbound webhooks) may use `uiRoutes: []`, but still require passing matrix
+assertions. This gate proves only the explicitly declared
+contract and the actions actually exercised by the sweep; inspect every
+interactive action, role, and state needed to build the complete contract.
+To find missing or incorrect UI controls, declare critical journeys and required
+UI assertions in the project matrix. The generic UI audit catches common
+mechanical defects, but cannot infer product intent or which controls ought to
+exist.
+
 **Browser sweep.** Every route reports all of:
 
 - the configured page marker is present,
@@ -92,6 +179,11 @@ The project adapter may tighten these defaults. It must not silently loosen them
 - every image has an `alt` attribute,
 - `<html lang>` is not empty,
 - every control has an accessible name.
+
+Routes may also declare `requiredSelectors`, CSS selectors for product-critical
+controls or content that must be present and visible in that route. A missing
+selector fails the sweep. This is an explicit expectation list; it does not
+discover controls the product ought to have.
 
 Duplicate ids and small touch targets are recorded as diagnostics. Touch targets are a separate verdict: a fine pointer will report small controls that a coarse pointer may enlarge, so only call it a defect after emulating touch or when the control has no coarse-pointer rule.
 
@@ -243,6 +335,13 @@ Read `references/browser.md`. It covers the desktop and mobile sweep, multi-role
 
 `templates/routes.json` and `scripts/sweep.mjs` are the starting point. The sweep is config-driven, so the same script works on the next project after the routes file changes. It fails on a missing page marker, a redirect to login, horizontal overflow, a console error, a missing `lang`, an unnamed control, or an image without an `alt` attribute. It records small touch targets and duplicate ids as diagnostics.
 
+The sweep records same-origin Fetch/XHR by default. If the app uses a separate
+API origin, allowlist its exact origin in top-level `apiOrigins` in the routes
+adapter. The sweep then records allowed Fetch/XHR method, path, status, and type
+per route in `network.apiRequests`; query strings are omitted. Reconcile those requests
+with the API matrix using `scripts/check-ui-api.mjs` before calling API
+coverage complete.
+
 Run it once as an admin and once signed out. Compare a new sweep with the previous one with `--baseline`, and compare a new matrix with `scripts/compare-runs.mjs`. A route that used to pass and now fails is a regression, even if the page still renders.
 
 Use `redact` in the routes file, or the global selector list, to cover personal data before the screenshot. The redaction is applied in the page and affects the image, not the DOM on disk.
@@ -390,12 +489,16 @@ It starts a local fixture server, exercises the runner, the comparison, the repo
 - `templates/db-checks.json`: database integrity checks.
 - `templates/security-headers.json`: required response headers and cookie flags, and the responses to check.
 - `templates/coverage.json`: per-area minimums plus required write actions, business rules, probes, performance breadth, samples, amplified evidence, and build steps.
+- `templates/product-capabilities.json`: source-backed expected user capabilities/actions for UI/API/role gap analysis; not an assumed CRUD checklist.
+- `templates/ui-api-coverage.json`: required UI-triggered API operations, expected statuses, routes, and matrix assertion labels.
 - `fixtures/canary/`: a tiny app with known defects; proves every gate fails on its own bug.
 - `scripts/example-matrix.mjs`: a minimal matrix harness to copy.
 - `scripts/lib/runner.mjs`: HTTP client, assertions (including sum-of-parts invariants), polling, retry, GraphQL, evidence, benchmark, pagination walks, concurrent probes, SSE and WebSocket collectors.
 - `scripts/lib/browser.mjs`: Chrome launch, CDP page session, emulation, interception, cookies, screenshots.
 - `scripts/lib/png.mjs`: PNG decode, masked pixel diff, encode.
 - `scripts/sweep.mjs`: config-driven browser sweep with accessibility, touch, and baseline gates.
+- `scripts/check-ui-api.mjs`: fail when observed UI calls, required endpoint routes/statuses, and passing matrix assertions disagree.
+- `scripts/check-capabilities.mjs`: compare source-backed product actions with UI routes, observed API operations, matrix assertions, and optional role evidence.
 - `scripts/compare-runs.mjs`: fail on a check, route, or performance regression between two runs.
 - `scripts/permission-matrix.mjs`: run every route as every role and compare with the declared expectation.
 - `scripts/snapshot-shape.mjs`: record and compare API response shapes with several samples.

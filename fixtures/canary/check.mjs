@@ -75,6 +75,34 @@ if (!port) {
 }
 const base = `http://127.0.0.1:${port}`;
 try {
+  // 0. UI/API coverage gate: endpoint inventory, route, and matrix must agree.
+  const apiUi = { routes: [{ name: "items", network: { apiRequests: [{ method: "GET", path: "/api/items", status: 200 }] } }] };
+  const apiMatrix = { checks: [{ label: "items list", pass: true }] };
+  const apiContract = { endpoints: [{ name: "items list", method: "GET", path: "/api/items", expectedStatuses: [200], uiRoutes: ["items"], matrixChecks: ["items list"] }] };
+  const apiSpec = { openapi: "3.0.0", paths: { "/api/items": { get: { operationId: "listItems" } } } };
+  writeFileSync(join(work, "api-ui.json"), JSON.stringify(apiUi));
+  writeFileSync(join(work, "api-matrix.json"), JSON.stringify(apiMatrix));
+  writeFileSync(join(work, "api-contract.json"), JSON.stringify(apiContract));
+  writeFileSync(join(work, "api-spec.json"), JSON.stringify(apiSpec));
+  const apiArgs = [
+    join(scripts, "check-ui-api.mjs"),
+    "--ui", join(work, "api-ui.json"),
+    "--matrix", join(work, "api-matrix.json"),
+    "--contract", join(work, "api-contract.json"),
+    "--spec", join(work, "api-spec.json"),
+  ];
+  const apiClean = node(apiArgs);
+  result("UI/API gate accepts a declared observed endpoint with passing matrix evidence", apiClean.status === 0 && apiClean.out.includes("0 UI/API coverage violation"), apiClean.out.slice(-200));
+  writeFileSync(join(work, "api-ui.json"), JSON.stringify({ routes: [{ name: "items", network: { apiRequests: [{ method: "GET", path: "/api/items", status: 500 }] } }] }));
+  const apiBroken = node(apiArgs);
+  result("UI/API gate rejects a status mismatch", apiBroken.status === 1 && apiBroken.out.includes("expected 200"), apiBroken.out.slice(-200));
+  writeFileSync(join(work, "api-spec.json"), JSON.stringify({
+    ...apiSpec,
+    paths: { ...apiSpec.paths, "/api/items": { ...apiSpec.paths["/api/items"], delete: { operationId: "deleteItem" } } },
+  }));
+  const apiSpecBroken = node(apiArgs);
+  result("UI/API gate rejects an OpenAPI operation missing from the contract", apiSpecBroken.status === 1 && apiSpecBroken.out.includes('operation "deleteItem" is not declared'), apiSpecBroken.out.slice(-200));
+
   // 1. Shape gate: a type change must be breaking.
   const baseShapes = { generatedAt: new Date().toISOString(), shapes: { items: { type: "object", keys: { items: { type: "array", items: { type: "object", keys: { id: { type: "number" } } } } } } } };
   const changedShapes = { generatedAt: new Date().toISOString(), shapes: { items: { type: "object", keys: { items: { type: "array", items: { type: "object", keys: { id: { type: "string" } } } } } } } };

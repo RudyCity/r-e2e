@@ -135,6 +135,27 @@ node .agents/skills/r-e2e/scripts/sweep.mjs --base "$E2E_BASE_URL" \
   --routes .e2e/routes-mobile.json --viewport 390x844 --touch --sign-in \
   --out tmp/shots/sweep-mobile.json --shots tmp/shots-mobile
 
+# Each route records same-origin Fetch/XHR by default. For a separately hosted
+# API, add its exact origin(s) to top-level apiOrigins in .e2e/routes.json.
+# Only allowlisted origins are captured in routes[].network.apiRequests
+# (method, path, status, type). Query strings are omitted to avoid recording
+# tokens or personal data. Reconcile with the API matrix and OpenAPI manifest;
+# this does not prove unvisited UI actions or endpoints were covered.
+# Add route.requiredSelectors for product-critical controls/content that must
+# render on that screen; missing selectors fail the browser sweep.
+node .agents/skills/r-e2e/scripts/check-ui-api.mjs \
+  --ui tmp/shots/sweep.json --matrix tmp/e2e/hasil.json \
+  --contract .e2e/ui-api-coverage.json --spec openapi.json \
+  --out tmp/e2e/ui-api-coverage.json
+
+# Compare source-backed product actions (including expected CRUD) with evidence.
+node .agents/skills/r-e2e/scripts/check-capabilities.mjs \
+  --inventory .e2e/product-capabilities.json \
+  --ui tmp/shots/sweep.json --matrix tmp/e2e/hasil.json \
+  --api tmp/e2e/ui-api-coverage.json \
+  --permissions tmp/e2e/permissions.json \
+  --out tmp/e2e/capability-gaps.json
+
 # every route as every role
 node .agents/skills/r-e2e/scripts/permission-matrix.mjs --base "$E2E_BASE_URL" \
   --routes .e2e/routes.json --roles admin,operator,anonymous \
@@ -312,6 +333,8 @@ templates/
   db-checks.json         database integrity checks
   security-headers.json  required response headers and cookie flags
   coverage.json          per-area minimums and the baseline total
+  product-capabilities.json source-backed expected actions for UI/API gap analysis
+  ui-api-coverage.json   observed UI requests bound to API matrix assertions
 fixtures/canary/         a tiny app with known defects; proves every gate fails
 scripts/
   lib/browser.mjs        Chrome launch, CDP page session, emulation, interception
@@ -321,6 +344,8 @@ scripts/
   lib/shape.mjs          response-shape recorder and comparator
   lib/openapi.mjs        minimal OpenAPI shape validator
   sweep.mjs              route sweep with accessibility, touch, and baseline gates
+  check-ui-api.mjs       observed UI requests, expected statuses, and matrix assertions
+  check-capabilities.mjs source-backed product capability gap report
   permission-matrix.mjs  every route as every role
   snapshot-shape.mjs     record and compare shapes with multi-sample nullability
   visual-diff.mjs        masked pixel diff with a dataset-identity guard

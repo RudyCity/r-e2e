@@ -1,0 +1,40 @@
+{
+  "$comment": "Product intent inventory for gap analysis. Add only actions supported by a product requirement, user story, workflow, or an explicitly reviewed product decision. Do not assume every entity needs CRUD. Each capability should point to the UI route, API operation, role, and matrix assertion that proves it.",
+  "capabilities": [
+    {
+      "id": "manage-products",
+      "intent": "Operators can manage the product catalogue",
+      "source": {
+        "type": "user-story",
+        "reference": "Replace with a requirement, PRD section, issue, or approved product decision"
+      },
+      "role": "operator",
+      "actions": [
+        {
+          "name": "list",
+          "uiRoutes": ["products"],
+          "endpoint": "GET /api/products",
+          "matrixChecks": ["product list is visible"]
+        },
+        {
+          "name": "create",
+          "uiRoutes": ["products"],
+          "endpoint": "POST /api/products",
+          "matrixChecks": ["product can be created"]
+        },
+        {
+          "name": "update",
+          "uiRoutes": ["product-edit"],
+          "endpoint": "PATCH /api/products/{id}",
+          "matrixChecks": ["product can be updated"]
+        },
+        {
+          "name": "delete",
+          "uiRoutes": ["products"],
+          "endpoint": "DELETE /api/products/{id}",
+          "matrixChecks": ["product can be deleted"]
+        }
+      ]
+    }
+  ]
+}

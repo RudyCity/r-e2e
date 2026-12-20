@@ -1,6 +1,7 @@
 {
   "$comment": "Copy to .e2e/routes.json and replace the example values. Variables in {braces} are substituted from the variables block or from --var name=value. browser.timezone keeps timestamps stable; visualMask lists live regions the pixel diff must ignore; data-e2e-volatile is always masked.",
   "baseUrl": "http://127.0.0.1:3000",
+  "apiOrigins": [],
   "variables": {
     "entityId": "1"
   },

@@ -12,6 +12,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { launchBrowser, preflight, resolveBase } from "./lib/browser.mjs";
 import { createAgent } from "./lib/agent.mjs";
+import { apiRequestEvidence, summarizeNetwork } from "./lib/network.mjs";
 
 function parseArgs(argv) {
   const args = {
@@ -72,22 +73,10 @@ function substitute(value, vars) {
   return String(value).replace(/\{([a-zA-Z0-9_]+)\}/g, (match, name) => (name in vars ? String(vars[name]) : match));
 }
 
-function networkSummary(requests) {
-  const summary = { total: requests.length, clientErrors: 0, serverErrors: 0, networkErrors: 0 };
-  for (const request of requests) {
-    const status = Number(request.status ?? request.response?.status ?? 0);
-    if (status >= 500) summary.serverErrors += 1;
-    else if (status >= 400) summary.clientErrors += 1;
-    else if (status === 0 || request.failureText || request.failed || request.failure) summary.networkErrors += 1;
-  }
-  return summary;
-}
-
-function measureExpression(marker, excludes) {
-  return MEASURE.replace('"__MARKER__"', JSON.stringify(marker)).replaceAll(
-    "__EXCLUDE__",
-    JSON.stringify(Array.isArray(excludes) ? excludes : []),
-  );
+function measureExpression(marker, excludes, requiredSelectors) {
+  return MEASURE.replace('"__MARKER__"', JSON.stringify(marker))
+    .replaceAll("__EXCLUDE__", JSON.stringify(Array.isArray(excludes) ? excludes : []))
+    .replaceAll("__REQUIRED_SELECTORS__", JSON.stringify(Array.isArray(requiredSelectors) ? requiredSelectors : []));
 }
 
 const MEASURE = `JSON.stringify((function () {
@@ -106,6 +95,13 @@ const MEASURE = `JSON.stringify((function () {
     title: document.title,
     h1: (document.querySelector("h1") || {}).innerText || null,
     marker: Boolean(document.querySelector("__MARKER__")),
+    missingRequiredSelectors: __REQUIRED_SELECTORS__.filter(function (selector) {
+      var element = document.querySelector(selector);
+      if (!element) return true;
+      var style = getComputedStyle(element);
+      var rect = element.getBoundingClientRect();
+      return style.display === "none" || style.visibility === "hidden" || rect.width <= 0 || rect.height <= 0;
+    }),
     overflow: document.documentElement.scrollWidth - window.innerWidth,
     imgNoAlt: Array.from(document.querySelectorAll("img")).filter(function (image) { return !image.hasAttribute("alt"); }).length,
     lang: (document.documentElement.lang || "").trim(),
@@ -152,10 +148,14 @@ const MEASURE = `JSON.stringify((function () {
 
 const args = parseArgs(process.argv.slice(2));
 const config = JSON.parse(readFileSync(args.routes, "utf8"));
+if (config.apiOrigins !== undefined && !Array.isArray(config.apiOrigins)) {
+  throw new TypeError("routes.apiOrigins must be an array of exact API origins");
+}
 const browserConfig = config.browser ?? {};
 const rawBase = (args.base || config.baseUrl || "").replace(/\/+$/, "");
 if (!rawBase) throw new Error("set --base or baseUrl in the routes file");
 const base = await resolveBase(rawBase);
+apiRequestEvidence([], base, config.apiOrigins ?? []);
 const vars = { ...(config.variables ?? {}), ...args.vars };
 const engineConfig = {
   timezone: args.timezone || browserConfig.timezone || "",
@@ -217,14 +217,15 @@ async function runCdp() {
       try {
         await browser.goto(target, { path: path.split("?")[0], settleMs: Number(config.settleMs ?? browserConfig.settleMs ?? 900) });
         const excludes = [...(config.touchExclude ?? []), ...(route.touchExclude ?? [])];
-        measure = await browser.evaluateJson(measureExpression(marker, excludes));
+        measure = await browser.evaluateJson(measureExpression(marker, excludes, route.requiredSelectors));
       } catch (error) {
         measure = null;
         browser.clearBuffers();
         console.log(`WARN  ${route.name}: ${error.message}`);
       }
       const errors = browser.errors();
-      const network = networkSummary(browser.requests());
+      const requests = browser.requests();
+      const network = summarizeNetwork(requests);
       const screenshot = resolve(join(args.shots, `${route.name}.png`));
       const redactSelectors = [...(config.redact ?? []), ...(route.redact ?? [])];
       if (redactSelectors.length > 0) await browser.redact(redactSelectors);
@@ -243,6 +244,7 @@ async function runCdp() {
         measure.overflow <= 0 &&
         measure.imgNoAlt === 0 &&
         measure.unnamedControls === 0 &&
+        (measure.missingRequiredSelectors ?? []).length === 0 &&
         String(measure.lang ?? "").length > 0 &&
         errors.length === 0 &&
         network.serverErrors === 0 &&
@@ -258,14 +260,14 @@ async function runCdp() {
         ...measure,
         errors: errors.join("\n"),
         errorCount: errors.length,
-        network,
+        network: { ...network, apiRequests: apiRequestEvidence(requests, base, config.apiOrigins ?? []) },
         redacted: redactSelectors,
         touchBlocking: blocking,
         pass: passed,
         screenshot,
       });
       console.log(
-        `${passed ? "PASS" : "FAIL"}  ${route.name}  redirected=${redirected} marker=${measure?.marker ?? "?"} overflow=${measure?.overflow ?? "?"} unnamed=${measure?.unnamedControls ?? "?"} 5xx=${network.serverErrors} neterr=${network.networkErrors} errors=${errors.length}${engineConfig.touch ? ` small=${blocking.length}` : ""}`,
+        `${passed ? "PASS" : "FAIL"}  ${route.name}  redirected=${redirected} marker=${measure?.marker ?? "?"} missingRequired=${measure?.missingRequiredSelectors?.length ?? "?"} overflow=${measure?.overflow ?? "?"} unnamed=${measure?.unnamedControls ?? "?"} 5xx=${network.serverErrors} neterr=${network.networkErrors} errors=${errors.length}${engineConfig.touch ? ` small=${blocking.length}` : ""}`,
       );
     }
   } finally {
@@ -309,12 +311,13 @@ async function runAgent() {
     let measure = null;
     try {
       const excludes = [...(config.touchExclude ?? []), ...(route.touchExclude ?? [])];
-      measure = agent.evalJson(measureExpression(marker, excludes));
+      measure = agent.evalJson(measureExpression(marker, excludes, route.requiredSelectors));
     } catch {
       measure = null;
     }
     const errors = agent.errors();
-    const network = networkSummary(agent.networkRequests());
+    const requests = agent.networkRequests();
+    const network = summarizeNetwork(requests);
     const screenshot = resolve(join(args.shots, `${route.name}.png`));
     const redactSelectors = [...(config.redact ?? []), ...(route.redact ?? [])];
     if (redactSelectors.length > 0) agent.redact(redactSelectors);
@@ -328,6 +331,7 @@ async function runAgent() {
       measure.overflow <= 0 &&
       measure.imgNoAlt === 0 &&
       measure.unnamedControls === 0 &&
+      (measure.missingRequiredSelectors ?? []).length === 0 &&
       String(measure.lang ?? "").length > 0 &&
       errors.length === 0 &&
       network.serverErrors === 0 &&
@@ -342,14 +346,14 @@ async function runAgent() {
       ...measure,
       errors,
       errorCount: errors.length,
-      network,
+      network: { ...network, apiRequests: apiRequestEvidence(requests, base, config.apiOrigins ?? []) },
       redacted: redactSelectors,
       touchBlocking: blocking,
       pass: passed,
       screenshot,
     });
     console.log(
-      `${passed ? "PASS" : "FAIL"}  ${route.name}  redirected=${redirected} marker=${measure?.marker ?? "?"} overflow=${measure?.overflow ?? "?"} unnamed=${measure?.unnamedControls ?? "?"} 5xx=${network.serverErrors} neterr=${network.networkErrors} errors=${errors.length}${engineConfig.touch ? ` small=${blocking.length}` : ""}`,
+      `${passed ? "PASS" : "FAIL"}  ${route.name}  redirected=${redirected} marker=${measure?.marker ?? "?"} missingRequired=${measure?.missingRequiredSelectors?.length ?? "?"} overflow=${measure?.overflow ?? "?"} unnamed=${measure?.unnamedControls ?? "?"} 5xx=${network.serverErrors} neterr=${network.networkErrors} errors=${errors.length}${engineConfig.touch ? ` small=${blocking.length}` : ""}`,
     );
   }
 }

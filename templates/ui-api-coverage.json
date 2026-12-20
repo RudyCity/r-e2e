@@ -1,0 +1,29 @@
+{
+    "$comment": "Every observed same-origin UI Fetch/XHR and every explicitly allowlisted API-origin request must be declared. When OpenAPI exists, pass it with --spec; every operation under paths must be listed. Bind each operation to expected statuses and passing API-matrix assertion labels. Every OpenAPI path/query/header/cookie parameter and inline request-body property also needs parameterChecks with valid, invalid, and boundary cases, each bound to passing matrix labels. This gate checks declared evidence, it does not generate values or prove all possible inputs. Set uiRoutes to [] only for deliberately non-UI operations. Path parameters use {name}, for example /api/items/{id}. OpenAPI webhooks are rejected by this gate and need separate webhook capture/matrix checks.",
+  "endpoints": [
+    {
+      "name": "list items",
+      "method": "GET",
+      "path": "/api/items",
+      "expectedStatuses": [200],
+      "uiRoutes": ["items"],
+      "matrixChecks": ["items list is readable"]
+    },
+    {
+      "name": "create item",
+      "method": "POST",
+      "path": "/api/items",
+      "expectedStatuses": [201],
+      "uiRoutes": ["items"],
+      "matrixChecks": ["item is created"]
+    },
+    {
+      "name": "read item",
+      "method": "GET",
+      "path": "/api/items/{id}",
+      "expectedStatuses": [200],
+      "uiRoutes": ["item-detail"],
+      "matrixChecks": ["item can be read back"]
+    }
+  ]
+}

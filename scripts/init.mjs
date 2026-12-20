@@ -19,6 +19,8 @@ const TEMPLATES = [
   "freeze.json",
   "budgets.json",
   "coverage.json",
+  "product-capabilities.json",
+  "ui-api-coverage.json",
   "security-headers.json",
   "states.json",
   "shapes.json",
